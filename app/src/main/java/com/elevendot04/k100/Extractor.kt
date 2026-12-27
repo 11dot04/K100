@@ -7,85 +7,99 @@ import kotlin.math.sqrt
 
 class Candidate(val name: String, val mask: Bitmap)
 
-/** Glyph extraction ported from WDGTS (Streaks). The first candidate is the automatic pick. */
+/** Turns app icons into alpha masks. The first candidate is the automatic pick. */
 object Extractor {
     private const val N = 432
 
     fun candidates(icon: Drawable): List<Candidate> {
+        if (icon !is AdaptiveIconDrawable) {
+            val m = trim(crisp(keyed(render(icon)))) ?: return emptyList()
+            return listOf(Candidate("Flat icon", m))
+        }
+        val native = icon.monochrome?.let { trim(render(it)) }
+        val fg = icon.foreground?.let { render(it) }
+        val bg = icon.background?.let { render(it) }
+        val fore = fg?.let { crisp(it) }
+        val inside = fg?.let { crisp(keyed(it)) }
+        val layers = if (fg != null && bg != null) crisp(subtract(fg, bg)) else null
+
+        val f = mass(fore)
+        val i = mass(inside)
+        val foreBox = fore?.let { trim(it) }
+        val inBox = inside?.let { trim(it) }
+        // a foreground that fills most of its own box is a badge or a blob: the drawing is inside it
+        val blob = foreBox != null && coverage(foreBox) > 0.6f
+        // otherwise inner detail only counts if it keeps the outline's size, not just one corner of it
+        val keepsShape = foreBox != null && inBox != null &&
+            inBox.width >= 0.8f * foreBox.width && inBox.height >= 0.8f * foreBox.height
+        val auto = when {
+            f < 0.005f || (f > 0.6f && i < 0.02f) -> "Layers"
+            blob && i > 0.08f * f -> "Inside badge"
+            keepsShape && i in 0.35f * f..0.85f * f -> "Inside badge"
+            else -> "Foreground"
+        }
+
         val out = mutableListOf<Candidate>()
-        fun add(name: String, b: Bitmap?) { b?.let { trim(it) }?.let { out += Candidate(name, it) } }
-        if (icon is AdaptiveIconDrawable) {
-            add(if (icon.monochrome != null) "Native" else "Auto", adaptiveGlyph(icon))
-            val fg = icon.foreground?.let { render(it, N) }
-            add("Foreground", fg)
-            add("Inside badge", fg?.let { extractGlyph(it) })
-        } else add("Auto", extractGlyph(render(icon, N)))
-        return out
+        native?.let { out += Candidate("Native", it) }
+        foreBox?.let { out += Candidate("Foreground", it) }
+        inBox?.let { out += Candidate("Inside badge", it) }
+        layers?.let { trim(it) }?.let { out += Candidate("Layers", it) }
+        return if (native != null) out else out.sortedBy { if (it.name == auto) 0 else 1 }
     }
 
-        /** Draws [d] into an N x N bitmap. */
-        private fun render(d: Drawable, n: Int): Bitmap {
-            val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
-            d.setBounds(0, 0, n, n)
-            d.draw(Canvas(b))
-            return b
-        }
+    private fun render(d: Drawable): Bitmap {
+        val b = Bitmap.createBitmap(N, N, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, N, N)
+        d.draw(Canvas(b))
+        return b
+    }
 
-        /** The most common opaque colour (5 bits per channel). */
-        private fun dominantOpaque(px: IntArray): Int? {
-            val counts = HashMap<Int, Int>()
-            for (c in px) if (Color.alpha(c) > 200) counts.merge(((Color.red(c) shr 3) shl 10) or ((Color.green(c) shr 3) shl 5) or (Color.blue(c) shr 3), 1, Int::plus)
-            val top = counts.maxByOrNull { it.value }?.key ?: return null
-            return Color.rgb(((top shr 10) and 31) shl 3, ((top shr 5) and 31) shl 3, (top and 31) shl 3)
-        }
+    private fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
 
-        private fun inkCoverage(b: Bitmap?): Float = b?.let { trim(it) }?.let { coverage(it) } ?: 0f
-        /** Plain (non-adaptive) icon: keep what differs from the background colour, as alpha. */
-        private fun extractGlyph(src: Bitmap): Bitmap {
-            val n = src.width
-            val px = IntArray(n * n)
-            src.getPixels(px, 0, n, 0, 0, n, n)
-            val corners = intArrayOf(px[0], px[n - 1], px[(n - 1) * n], px[n * n - 1])
-            // a shaped icon (an octagon badge) has transparent corners: its own dominant colour is then the background
-            val bg = if (corners.count { Color.alpha(it) > 200 } >= 3) corners.maxByOrNull { c -> corners.count { it == c } } ?: px[0]
-                     else dominantOpaque(px) ?: px[0]
-            val br = Color.red(bg); val bgG = Color.green(bg); val bb = Color.blue(bg)
-            for (i in px.indices) {
-                val c = px[i]
-                val dist = sqrt(((Color.red(c) - br).let { it * it } + (Color.green(c) - bgG).let { it * it } + (Color.blue(c) - bb).let { it * it }).toFloat())
-                val a = ((dist - 28f) / 90f).coerceIn(0f, 1f) * (Color.alpha(c) / 255f)
-                px[i] = (((a * 255).toInt()) shl 24) or 0x00FFFFFF
-            }
-            return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
-        }
+    private fun bitmap(px: IntArray, like: Bitmap) = Bitmap.createBitmap(px, like.width, like.height, Bitmap.Config.ARGB_8888)
 
+    /** White pixel whose alpha says how far [c] is from [bg]. */
+    private fun apart(c: Int, bg: Int): Int {
+        val r = Color.red(c) - Color.red(bg)
+        val g = Color.green(c) - Color.green(bg)
+        val b = Color.blue(c) - Color.blue(bg)
+        val a = ((sqrt((r * r + g * g + b * b).toFloat()) - 28f) / 90f).coerceIn(0f, 1f) * Color.alpha(c)
+        return (a.toInt() shl 24) or 0xFFFFFF
+    }
 
-        /**
-         * An adaptive icon as a glyph. The themed (monochrome) layer when the app has one. Otherwise the background and
-         * foreground layers drawn full-bleed on top of each other, keeping whatever differs from the background colour, like an
-         * auto-themed icon: a white owl on green leaves the green owl, a white head on a dark badge leaves the head. (The
-         * foreground's own alpha would give a solid blob for icons whose foreground is a filled shape.)
-         */
-        private fun adaptiveGlyph(ic: AdaptiveIconDrawable): Bitmap? {
-            ic.monochrome?.let { return render(it, 432) }
-            val n = 432
-            val fg = ic.foreground?.let { render(it, n) }
-            val fgCov = inkCoverage(fg)
-            // a foreground that is one solid shape (a badge): the drawing inside the badge is the glyph
-            if (fg != null && fgCov > 0.6f) {
-                val inner = extractGlyph(fg)
-                if (inkCoverage(inner) in 0.03f..0.55f) return inner
-            }
-            val comp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
-            val cv = Canvas(comp)
-            ic.background?.let { it.setBounds(0, 0, n, n); it.draw(cv) }
-            ic.foreground?.let { it.setBounds(0, 0, n, n); it.draw(cv) }
-            val diff = if (Color.alpha(comp.getPixel(2, 2)) > 200) extractGlyph(comp) else null
-            // when the foreground's body is the background colour (a green owl on green) the difference leaves only its eyes:
-            // then the foreground's own shape is the better glyph
-            if (diff != null && (fg == null || inkCoverage(diff) >= 0.3f * fgCov)) return diff
-            return fg ?: diff
-        }
+    /** Removes the single background colour: the corners', or the dominant one for shaped art. */
+    private fun keyed(src: Bitmap): Bitmap {
+        val px = pixels(src)
+        val w = src.width
+        val corners = intArrayOf(px[0], px[w - 1], px[px.size - w], px[px.size - 1])
+        val bg = if (corners.count { Color.alpha(it) > 200 } >= 3) corners.maxBy { c -> corners.count { it == c } }
+        else px.filter { Color.alpha(it) > 200 }.groupBy { it and 0xF8F8F8 }.maxByOrNull { it.value.size }?.key ?: px[0]
+        return bitmap(IntArray(px.size) { apart(px[it], bg) }, src)
+    }
+
+    /** Foreground compared with the background pixel under it, so gradients and grids drop out. */
+    private fun subtract(fg: Bitmap, bg: Bitmap): Bitmap {
+        val f = pixels(fg)
+        val b = pixels(bg)
+        return bitmap(IntArray(f.size) {
+            val t = Color.alpha(f[it]) / 255f
+            fun mix(a: Int, under: Int) = (a * t + under * (1 - t)).toInt()
+            val seen = Color.rgb(mix(Color.red(f[it]), Color.red(b[it])), mix(Color.green(f[it]), Color.green(b[it])), mix(Color.blue(f[it]), Color.blue(b[it])))
+            apart(seen, b[it])
+        }, fg)
+    }
+
+    /** Drops soft shadows and halos, keeps anti-aliased edges. */
+    private fun crisp(src: Bitmap): Bitmap {
+        val px = pixels(src)
+        return bitmap(IntArray(px.size) {
+            val a = px[it] ushr 24
+            val out = if (a < 100) 0 else if (a > 200) 255 else (a - 100) * 255 / 100
+            (out shl 24) or 0xFFFFFF
+        }, src)
+    }
+
+    private fun mass(b: Bitmap?): Float = b?.let { m -> pixels(m).sumOf { (it ushr 24).toLong() } / (255f * m.width * m.height) } ?: 0f
 
     /**
      * Crops to the artwork but ignores stray specks: edges are placed where 0.06% of the ink lies outside,
@@ -124,18 +138,5 @@ object Extractor {
         return Bitmap.createBitmap(b, l, t, r - l + 1, bt - t + 1)
     }
 
-    /** Fraction of the trimmed bitmap that is ink (0..1). */
-    fun coverage(b: Bitmap): Float {
-        val px = IntArray(b.width * b.height)
-        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-        var s = 0L
-        for (p in px) s += (p ushr 24)
-        return s / (255f * px.size)
-    }
-
-    /**
-     * Optical size: dense, square artwork is drawn smaller and thin artwork larger so every icon looks the same size.
-     * Returns the factor to apply to the nominal size.
-     */
-    fun optical(coverage: Float): Float = sqrt(0.55f / coverage.coerceAtLeast(0.08f)).coerceIn(0.82f, 1.22f)
+    private fun coverage(b: Bitmap) = mass(b)
 }

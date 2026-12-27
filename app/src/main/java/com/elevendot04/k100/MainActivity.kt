@@ -33,7 +33,13 @@ private fun load(c: Context, pkg: String, label: String): App? = runCatching {
     val original = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
     icon.setBounds(0, 0, 144, 144)
     icon.draw(Canvas(original))
-    App(pkg, label, original, Extractor.candidates(icon))
+    val hand = if (pkg == "com.duolingo") c.getDrawable(R.drawable.ic_streak_duo)?.let { d ->
+        val b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, 256, 256)
+        d.draw(Canvas(b))
+        listOf(Candidate("Hand-made", b))
+    }.orEmpty() else emptyList()
+    App(pkg, label, original, hand + Extractor.candidates(icon))
 }.getOrNull()
 
 class MainActivity : ComponentActivity() {
@@ -60,7 +66,9 @@ private fun Glyph(mask: Bitmap?, size: Int = 72) {
 private fun Screen() {
     val c = LocalContext.current.applicationContext
     val apps = remember { mutableStateListOf<App>() }
-    val picks = remember { mutableStateMapOf<String, Int>() }
+    val saved = remember { c.getSharedPreferences("picks", Context.MODE_PRIVATE) }
+    val picks = remember { mutableStateMapOf<String, String>().apply { saved.all.forEach { (k, v) -> put(k, v as String) } } }
+    fun picked(a: App) = a.options.find { it.name == picks[a.pkg] } ?: a.options.firstOrNull()
     var filter by remember { mutableStateOf("All") }
     var open by remember { mutableStateOf<App?>(null) }
     var total by remember { mutableIntStateOf(0) }
@@ -90,7 +98,7 @@ private fun Screen() {
                     Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Image(a.original.asImageBitmap(), null, Modifier.size(64.dp))
-                            Glyph(a.options.getOrNull(picks[a.pkg] ?: 0)?.mask, 64)
+                            Glyph(picked(a)?.mask, 64)
                         }
                         Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                     }
@@ -103,9 +111,13 @@ private fun Screen() {
             Text(a.label, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth().padding(24.dp), Arrangement.SpaceEvenly) {
                 a.options.forEachIndexed { i, o ->
-                    Column(Modifier.clickable { picks[a.pkg] = i; open = null }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.clickable {
+                        if (i == 0) { picks.remove(a.pkg); saved.edit().remove(a.pkg).apply() }
+                        else { picks[a.pkg] = o.name; saved.edit().putString(a.pkg, o.name).apply() }
+                        open = null
+                    }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Glyph(o.mask)
-                        Text(o.name, style = MaterialTheme.typography.labelMedium)
+                        Text(if (i == 0) "Auto" else o.name, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
