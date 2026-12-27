@@ -44,7 +44,10 @@ object Extractor {
         foreBox?.let { out += Candidate("Foreground", it) }
         inBox?.let { out += Candidate("Inside badge", it) }
         layers?.let { trim(it) }?.let { out += Candidate("Layers", it) }
-        return if (native != null) out else out.sortedBy { if (it.name == auto) 0 else 1 }
+        if (native != null) return out
+        // a near-solid rectangle is a leftover badge, never a glyph: it must not be the automatic pick
+        fun solid(c: Candidate) = coverage(c.mask) > 0.88f
+        return out.sortedBy { if (solid(it)) 2 else if (it.name == auto) 0 else 1 }
     }
 
     private fun render(d: Drawable): Bitmap {

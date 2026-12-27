@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -54,11 +55,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Glyph(mask: Bitmap?, size: Int = 72) {
-    Box(Modifier.size(size.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
+private fun Glyph(mask: Bitmap?, style: Style, size: Int = 72) {
+    val bg = style.background?.let { Color(it) } ?: MaterialTheme.colorScheme.primaryContainer
+    val fg = style.foreground?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimaryContainer
+    Box(Modifier.size(size.dp).background(bg, shapes[style.shape].second), Alignment.Center) {
         if (mask != null) Image(mask.asImageBitmap(), null, Modifier.size((size * 0.56f).dp),
-            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer))
-        else Text("?")
+            colorFilter = ColorFilter.tint(fg))
+        else Text("?", color = fg)
     }
 }
 
@@ -72,6 +75,8 @@ private fun Screen() {
     var filter by remember { mutableStateOf("All") }
     var open by remember { mutableStateOf<App?>(null) }
     var total by remember { mutableIntStateOf(0) }
+    var style by remember { mutableStateOf(Style.load(c)) }
+    var styling by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         apps.clear()
         val pm = c.packageManager
@@ -85,7 +90,7 @@ private fun Screen() {
     }
     fun native(a: App) = a.options.firstOrNull()?.name == "Native"
     val shown = apps.filter { filter == "All" || native(it) == (filter == "Native") }
-    Scaffold(topBar = { TopAppBar(title = { Text("K100  ${apps.size}/$total") }) }) { pad ->
+    Scaffold(topBar = { TopAppBar(title = { Text("K100  ${apps.size}/$total") }, actions = { TextButton({ styling = true }) { Text("Style") } }) }) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -98,7 +103,7 @@ private fun Screen() {
                     Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Image(a.original.asImageBitmap(), null, Modifier.size(64.dp))
-                            Glyph(picked(a)?.mask, 64)
+                            Glyph(picked(a)?.mask, style, 64)
                         }
                         Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                     }
@@ -106,6 +111,7 @@ private fun Screen() {
             }
         }
     }
+    if (styling) StyleSheet(style, { style = it; it.save(c) }, { styling = false })
     open?.let { a ->
         ModalBottomSheet(onDismissRequest = { open = null }) {
             Text(a.label, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
@@ -116,7 +122,7 @@ private fun Screen() {
                         else { picks[a.pkg] = o.name; saved.edit().putString(a.pkg, o.name).apply() }
                         open = null
                     }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Glyph(o.mask)
+                        Glyph(o.mask, style)
                         Text(if (i == 0) "Auto" else o.name, style = MaterialTheme.typography.labelMedium)
                     }
                 }
