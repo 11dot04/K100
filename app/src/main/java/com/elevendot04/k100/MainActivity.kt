@@ -1,0 +1,114 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.elevendot04.k100
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>)
+
+private fun load(c: Context, pkg: String, label: String): App? = runCatching {
+    val icon = c.packageManager.getApplicationIcon(pkg)
+    val original = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+    icon.setBounds(0, 0, 144, 144)
+    icon.draw(Canvas(original))
+    App(pkg, label, original, Extractor.candidates(icon))
+}.getOrNull()
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val c = LocalContext.current
+            MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)) { Screen() }
+        }
+    }
+}
+
+@Composable
+private fun Glyph(mask: Bitmap?, size: Int = 72) {
+    Box(Modifier.size(size.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
+        if (mask != null) Image(mask.asImageBitmap(), null, Modifier.size((size * 0.56f).dp),
+            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer))
+        else Text("?")
+    }
+}
+
+@Composable
+private fun Screen() {
+    val c = LocalContext.current.applicationContext
+    val apps = remember { mutableStateListOf<App>() }
+    val picks = remember { mutableStateMapOf<String, Int>() }
+    var filter by remember { mutableStateOf("All") }
+    var open by remember { mutableStateOf<App?>(null) }
+    var total by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        apps.clear()
+        val pm = c.packageManager
+        val found = withContext(Dispatchers.Default) {
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.ResolveInfoFlags.of(0))
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                .distinctBy { it.first }.sortedBy { it.second.lowercase() }
+        }
+        total = found.size
+        for ((pkg, label) in found) withContext(Dispatchers.Default) { load(c, pkg, label) }?.let { apps += it }
+    }
+    fun native(a: App) = a.options.firstOrNull()?.name == "Native"
+    val shown = apps.filter { filter == "All" || native(it) == (filter == "Native") }
+    Scaffold(topBar = { TopAppBar(title = { Text("K100  ${apps.size}/$total") }) }) { pad ->
+        LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("All", "Native", "Generated").forEach { f -> FilterChip(filter == f, { filter = f }, { Text(f) }) }
+                }
+            }
+            items(shown, key = { it.pkg }) { a ->
+                ElevatedCard(onClick = { open = a }) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Image(a.original.asImageBitmap(), null, Modifier.size(64.dp))
+                            Glyph(a.options.getOrNull(picks[a.pkg] ?: 0)?.mask, 64)
+                        }
+                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+    open?.let { a ->
+        ModalBottomSheet(onDismissRequest = { open = null }) {
+            Text(a.label, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
+            Row(Modifier.fillMaxWidth().padding(24.dp), Arrangement.SpaceEvenly) {
+                a.options.forEachIndexed { i, o ->
+                    Column(Modifier.clickable { picks[a.pkg] = i; open = null }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Glyph(o.mask)
+                        Text(o.name, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
