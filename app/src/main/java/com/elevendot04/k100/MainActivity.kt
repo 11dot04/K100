@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-import androidx.compose.ui.graphics.toArgb
 
 class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>)
 
@@ -40,7 +39,7 @@ private fun load(c: Context, pkg: String, label: String): App? = runCatching {
         val b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
         d.setBounds(0, 0, 256, 256)
         d.draw(Canvas(b))
-        listOf(Candidate("Hand-made", b))
+        listOfNotNull(Extractor.trim(b)?.let { Candidate("Hand-made", it) })
     }.orEmpty() else emptyList()
     App(pkg, label, original, hand + Extractor.candidates(icon))
 }.getOrNull()
@@ -81,8 +80,6 @@ private fun Screen() {
     var styling by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val background = style.background ?: MaterialTheme.colorScheme.primaryContainer.toArgb()
-    val foreground = style.foreground ?: MaterialTheme.colorScheme.onPrimaryContainer.toArgb()
     LaunchedEffect(Unit) {
         apps.clear()
         val pm = c.packageManager
@@ -103,7 +100,7 @@ private fun Screen() {
             val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
             scope.launch {
                 try {
-                    withContext(Dispatchers.Default) { Export.run(c, masks, style, background, foreground) }
+                    withContext(Dispatchers.Default) { Export.run(c, masks, style) }
                 } catch (e: Exception) {
                     android.util.Log.e("K100", "export", e)
                     android.widget.Toast.makeText(c, "Export failed: $e", android.widget.Toast.LENGTH_LONG).show()

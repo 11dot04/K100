@@ -22,7 +22,15 @@ public final class PackWriter {
         public Icon(String component, byte[] png) { this.component = component; this.png = png; }
     }
 
-    public static void write(File out, List<Icon> icons, int version) throws IOException {
+    /** A colour for one mode: either a literal ARGB value or a reference to a system colour. */
+    public static final class Paint {
+        final boolean reference;
+        final int value;
+        public Paint(boolean reference, int value) { this.reference = reference; this.value = value; }
+    }
+
+    public static void write(File out, List<Icon> icons, int version, byte[] shape,
+            Paint bgLight, Paint bgDark, Paint fgLight, Paint fgDark) throws IOException {
         ApkModule apk = new ApkModule();
         TableBlock table = new TableBlock();
         PackageBlock pkg = table.newPackage(0x7f, PACKAGE);
@@ -32,12 +40,24 @@ public final class PackWriter {
         ResXmlDocument drawables = new ResXmlDocument();
         ResXmlElement drawableRoot = drawables.newElement("resources");
         int firstIcon = 0;
+        // Android picks the light or night value itself, so the pack follows the system without K100 running
+        int background = colour(pkg, "k_bg", bgLight, bgDark);
+        int foreground = colour(pkg, "k_fg", fgLight, fgDark);
+        int plate = png(apk, pkg, "shape", shape);
         StringBuilder filter = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n");
         for (int i = 0; i < icons.size(); i++) {
             String name = "icon_" + i;
-            String path = "res/drawable-nodpi/" + name + ".png";
-            com.reandroid.arsc.value.Entry entry = pkg.getOrCreate("-nodpi", "drawable", name);
+            int glyph = png(apk, pkg, "glyph_" + i, icons.get(i).png);
+            ResXmlDocument layers = new ResXmlDocument();
+            ResXmlElement list = layers.newElement("layer-list");
+            list.getOrCreateNamespace("http://schemas.android.com/apk/res/android", "android");
+            tinted(list, plate, background);
+            tinted(list, glyph, foreground);
+            layers.refreshFull();
+            String path = "res/drawable/" + name + ".xml";
+            com.reandroid.arsc.value.Entry entry = pkg.getOrCreate("", "drawable", name);
             entry.setValueAsString(path);
+            apk.add(new ByteInputSource(layers.getBytes(), path));
             if (i == 0) firstIcon = entry.getResourceId();
             ResXmlElement item = compiledRoot.newElement("item");
             attribute(item, "component", "ComponentInfo{" + icons.get(i).component + "}");
@@ -140,6 +160,33 @@ public final class PackWriter {
 
     private static void asset(ApkModule apk, String name, String text) {
         apk.add(new ByteInputSource(text.getBytes(StandardCharsets.UTF_8), "assets/" + name + ".xml"));
+    }
+
+    private static int colour(PackageBlock pkg, String name, Paint light, Paint dark) {
+        com.reandroid.arsc.value.Entry entry = null;
+        for (String mode : new String[] {"", "-night"}) {
+            Paint paint = mode.isEmpty() ? light : dark;
+            entry = pkg.getOrCreate(mode, "color", name);
+            if (paint.reference) entry.setValueAsReference(paint.value);
+            else entry.setValueAsRaw(com.reandroid.arsc.value.ValueType.COLOR_ARGB8, paint.value);
+        }
+        return entry.getResourceId();
+    }
+
+    private static int png(ApkModule apk, PackageBlock pkg, String name, byte[] data) {
+        String path = "res/drawable-nodpi/" + name + ".png";
+        com.reandroid.arsc.value.Entry entry = pkg.getOrCreate("-nodpi", "drawable", name);
+        entry.setValueAsString(path);
+        apk.add(new ByteInputSource(data, path));
+        return entry.getResourceId();
+    }
+
+    private static void tinted(ResXmlElement list, int drawable, int colour) {
+        ResXmlElement bitmap = list.newElement("item").newElement("bitmap");
+        bitmap.getOrCreateAndroidAttribute("src", 0x01010119)
+                .setTypeAndData(com.reandroid.arsc.value.ValueType.REFERENCE, drawable);
+        bitmap.getOrCreateAndroidAttribute("tint", 0x01010121)
+                .setTypeAndData(com.reandroid.arsc.value.ValueType.REFERENCE, colour);
     }
 
     private static void named(ResXmlElement element, String value) {

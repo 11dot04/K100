@@ -20,32 +20,42 @@ import kotlin.math.max
 
 /** Renders every glyph in the chosen style, then builds, signs and installs the pack. */
 object Export {
-    fun run(c: Context, masks: List<Pair<String, Bitmap>>, style: Style, background: Int, foreground: Int) {
+    fun run(c: Context, masks: List<Pair<String, Bitmap>>, style: Style) {
         val icons = masks.mapNotNull { (pkg, mask) ->
             val component = c.packageManager.getLaunchIntentForPackage(pkg)?.component ?: return@mapNotNull null
-            PackWriter.Icon(component.flattenToString(), png(mask, style.shape, background, foreground))
+            PackWriter.Icon(component.flattenToString(), glyph(mask))
         }
         val unsigned = File(c.cacheDir, "pack-unsigned.apk")
         val signed = File(c.cacheDir, "pack.apk")
-        PackWriter.write(unsigned, icons, (System.currentTimeMillis() / 60000).toInt())
+        // a fixed colour is the same in both modes; dynamic points at the wallpaper palette
+        fun paint(fixed: Int?, system: Int) =
+            if (fixed != null) PackWriter.Paint(false, fixed) else PackWriter.Paint(true, system)
+        PackWriter.write(unsigned, icons, (System.currentTimeMillis() / 60000).toInt(), plate(style.shape),
+            paint(style.background, android.R.color.system_accent1_100),
+            paint(style.background, android.R.color.system_accent1_700),
+            paint(style.foreground, android.R.color.system_accent1_900),
+            paint(style.foreground, android.R.color.system_accent1_100))
         sign(unsigned, signed)
         install(c, signed)
     }
 
-    /** The shape is baked into the pixels, so the launcher has no layers to re-mask. */
-    private fun png(mask: Bitmap, shape: Int, background: Int, foreground: Int): ByteArray {
-        val size = 192f
-        val out = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = background }
+    /** The shape is its own alpha mask, so it scales with the icon and the launcher has nothing to re-mask. */
+    private fun plate(shape: Int): ByteArray = draw { canvas, paint ->
         // corner percentages match the previews in Style.kt
-        val radius = size * listOf(50, 34, 18, 0)[shape] / 100f
-        canvas.drawRoundRect(0f, 0f, size, size, radius, radius, paint)
-        val scale = size * 0.56f / max(mask.width, mask.height)
+        val radius = 192f * listOf(50, 34, 18, 0)[shape] / 100f
+        canvas.drawRoundRect(0f, 0f, 192f, 192f, radius, radius, paint)
+    }
+
+    private fun glyph(mask: Bitmap): ByteArray = draw { canvas, paint ->
+        val scale = 192f * 0.56f / max(mask.width, mask.height)
         val w = mask.width * scale
         val h = mask.height * scale
-        paint.colorFilter = PorterDuffColorFilter(foreground, PorterDuff.Mode.SRC_IN)
-        canvas.drawBitmap(mask, null, RectF((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2), paint)
+        canvas.drawBitmap(mask, null, RectF((192 - w) / 2, (192 - h) / 2, (192 + w) / 2, (192 + h) / 2), paint)
+    }
+
+    private fun draw(body: (Canvas, Paint) -> Unit): ByteArray {
+        val out = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        body(Canvas(out), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = -1 })
         return ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
