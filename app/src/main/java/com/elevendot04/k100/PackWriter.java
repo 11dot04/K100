@@ -52,6 +52,7 @@ public final class PackWriter {
 
         xml(apk, pkg, "appfilter", compiled);
         xml(apk, pkg, "drawable", drawables);
+        goTheme(apk, pkg);
 
         AndroidManifestBlock manifest = new AndroidManifestBlock();
         manifest.setPackageName(PACKAGE);
@@ -70,13 +71,38 @@ public final class PackWriter {
         ResXmlElement main = activity.newElement("intent-filter");
         named(main.newElement("action"), "android.intent.action.MAIN");
         named(main.newElement("category"), "android.intent.category.LAUNCHER");
-        String[] themes = {"com.novalauncher.THEME", "org.adw.launcher.THEMES", "org.adw.launcher.icons.ACTION_PICK_ICON",
-                "com.gau.go.launcherex.theme", "com.teslacoilsw.launcher.THEME", "com.anddoes.launcher.THEME",
-                "com.fede.launcher.THEME_ICONPACK", "net.oneplus.launcher.icons.ACTION_PICK_ICON"};
-        for (String action : themes) {
+        // Mirrors the filters of a pack that realme does list. "actions | categories", D = DEFAULT.
+        String[] filters = {
+            "org.adw.launcher.THEMES|D org.icontheme.CHANGES_WITH_MATERIAL_YOU_COLORS org.icontheme.FALLBACK_TO_THEMED_ICON",
+            "android.intent.action.MAIN com.gau.go.launcherex.theme|D",
+            "com.gau.go.launcherex.theme com.zeroteam.zerolauncher.theme android.intent.action.MAIN|",
+            "com.gridappsinc.launcher.theme.apk_action|D",
+            "com.motorola.launcher.ACTION_ICON_PACK com.motorola.launcher3.ICON_PACK_CHANGED|D",
+            "android.intent.action.MAIN home.solo.launcher.free.THEMES home.solo.launcher.free.ACTION_ICON|",
+            "com.tsf.shell.themes|D",
+            "ginlemon.smartlauncher.THEMES|D",
+            "com.sonymobile.home.ICON_PACK|D",
+            "android.intent.action.MAIN com.vivid.launcher.theme|D",
+            "one.zagura.IonLauncher.ICON_PACK|D",
+            "app.mlauncher.APPLY_ICONS app.mlauncher.THEME|D",
+            "org.adw.launcher.icons.ACTION_PICK_ICON|D",
+            "com.phonemetra.turbo.launcher.icons.ACTION_PICK_ICON|D",
+            "ch.deletescape.lawnchair.ICONPACK ch.deletescape.lawnchair.PICK_ICON|",
+            "com.novalauncher.THEME|com.novalauncher.category.CUSTOM_ICON_PICKER",
+            "com.novalauncher.THEME|D",
+            "net.oneplus.launcher.icons.ACTION_PICK_ICON|D",
+            "com.teslacoilsw.launcher.THEME|D",
+            "com.anddoes.launcher.THEME|D",
+            "com.fede.launcher.THEME_ICONPACK|D",
+        };
+        for (String spec : filters) {
+            String[] parts = spec.split("\\|", -1);
             ResXmlElement filterElement = activity.newElement("intent-filter");
-            named(filterElement.newElement("action"), action);
-            named(filterElement.newElement("category"), "android.intent.category.DEFAULT");
+            for (String action : parts[0].split(" ")) named(filterElement.newElement("action"), action);
+            for (String category : parts[1].split(" ")) {
+                if (category.isEmpty()) continue;
+                named(filterElement.newElement("category"), category.equals("D") ? "android.intent.category.DEFAULT" : category);
+            }
         }
         table.refreshFull();
         manifest.refreshFull();
@@ -95,6 +121,25 @@ public final class PackWriter {
         pkg.getOrCreate("", "xml", name).setValueAsString(path);
         document.refreshFull();
         apk.add(new ByteInputSource(document.getBytes(), path));
+    }
+
+    /** GO-launcher style theme description, which the working pack also ships. */
+    private static void goTheme(ApkModule apk, PackageBlock pkg) {
+        String head = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+        String theme = head + "<theme><version>1</version><pkgName>" + PACKAGE
+                + "</pkgName><themeName>K100 Pack</themeName><themeInfo>Monochrome icons</themeInfo></theme>";
+        asset(apk, "themecfg", theme);
+        asset(apk, "desk", head + "<Desk Version=\"1.0\" VersionCode=\"1\" Wallpaper=\"\" ScollWallpaper=\"false\" WallpaperFill=\"0\" />");
+        asset(apk, "app_func_theme", head + "<Theme version=\"1\"><AppSetting grid_format=\"1\" /></Theme>");
+        ResXmlDocument compiled = new ResXmlDocument();
+        ResXmlElement root = compiled.newElement("theme");
+        String[][] fields = {{"version", "1"}, {"pkgName", PACKAGE}, {"themeName", "K100 Pack"}, {"themeInfo", "Monochrome icons"}};
+        for (String[] field : fields) root.newElement(field[0]).newText().setText(field[1]);
+        xml(apk, pkg, "themecfg", compiled);
+    }
+
+    private static void asset(ApkModule apk, String name, String text) {
+        apk.add(new ByteInputSource(text.getBytes(StandardCharsets.UTF_8), "assets/" + name + ".xml"));
     }
 
     private static void named(ResXmlElement element, String value) {
