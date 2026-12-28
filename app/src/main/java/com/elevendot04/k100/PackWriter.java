@@ -63,7 +63,6 @@ public final class PackWriter {
             attribute(item, "component", "ComponentInfo{" + icons.get(i).component + "}");
             attribute(item, "drawable", name);
             attribute(drawableRoot.newElement("item"), "drawable", name);
-            apk.add(new ByteInputSource(icons.get(i).png, path));
             filter.append("<item component=\"ComponentInfo{").append(icons.get(i).component)
                   .append("}\" drawable=\"").append(name).append("\"/>\n");
         }
