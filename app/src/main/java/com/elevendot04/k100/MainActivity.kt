@@ -89,7 +89,7 @@ private fun Screen() {
         val found = withContext(Dispatchers.Default) {
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.ResolveInfoFlags.of(0))
                 .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                .distinctBy { it.first }.sortedBy { it.second.lowercase() }
+                .filter { it.first != PackWriter.PACKAGE }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
         }
         total = found.size
         for ((pkg, label) in found) withContext(Dispatchers.Default) { load(c, pkg, label) }?.let { apps += it }
