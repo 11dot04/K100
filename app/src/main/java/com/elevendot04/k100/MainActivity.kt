@@ -26,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.toArgb
 
 class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>)
 
@@ -77,6 +79,10 @@ private fun Screen() {
     var total by remember { mutableIntStateOf(0) }
     var style by remember { mutableStateOf(Style.load(c)) }
     var styling by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val background = style.background ?: MaterialTheme.colorScheme.primaryContainer.toArgb()
+    val foreground = style.foreground ?: MaterialTheme.colorScheme.onPrimaryContainer.toArgb()
     LaunchedEffect(Unit) {
         apps.clear()
         val pm = c.packageManager
@@ -90,7 +96,22 @@ private fun Screen() {
     }
     fun native(a: App) = a.options.firstOrNull()?.name == "Native"
     val shown = apps.filter { filter == "All" || native(it) == (filter == "Native") }
-    Scaffold(topBar = { TopAppBar(title = { Text("K100  ${apps.size}/$total") }, actions = { TextButton({ styling = true }) { Text("Style") } }) }) { pad ->
+    Scaffold(topBar = { TopAppBar(title = { Text("K100  ${apps.size}/$total") }, actions = {
+        TextButton({ styling = true }) { Text("Style") }
+        Button(enabled = !busy && total > 0 && apps.size == total, onClick = {
+            busy = true
+            val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Default) { Export.run(c, masks, style, background, foreground) }
+                } catch (e: Exception) {
+                    android.util.Log.e("K100", "export", e)
+                    android.widget.Toast.makeText(c, "Export failed: $e", android.widget.Toast.LENGTH_LONG).show()
+                }
+                busy = false
+            }
+        }) { Text(if (busy) "Building" else "Export") }
+    }) }) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {

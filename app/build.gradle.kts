@@ -28,6 +28,8 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation("io.github.reandroid:ARSCLib:1.4.0")
+    implementation("com.android.tools.build:apksig:8.7.3")
     val compose = "1.13.0-beta02"
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.ui:ui:$compose")
