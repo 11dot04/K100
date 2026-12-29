@@ -14,6 +14,14 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,18 +64,50 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val c = LocalContext.current
-            MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)) { Screen() }
+            val ink = Color(0xFF101010)
+            val paper = Color(0xFFF4F1EA)
+            val dark = isSystemInDarkTheme()
+            val on = if (dark) paper else ink
+            val back = if (dark) ink else paper
+            val card = if (dark) Color(0xFF2C2C2C) else Color(0xFFE4E0D6)
+            val base = if (dark) darkColorScheme() else lightColorScheme()
+            MaterialTheme(base.copy(primary = on, onPrimary = back, background = back, onBackground = on, surface = back,
+                onSurface = on, surfaceContainerHighest = card, surfaceContainerLow = back,
+                secondaryContainer = card, onSecondaryContainer = on)) {
+                Surface(Modifier.fillMaxSize()) { Screen() }
+            }
         }
     }
 }
 
+private val title = FontFamily(Font(R.font.redaction35))
+
 @Composable
-private fun Glyph(mask: Bitmap?, style: Style, size: Int = 72) {
-    val bg = style.background?.let { Color(it) } ?: MaterialTheme.colorScheme.primaryContainer
-    val fg = style.foreground?.let { Color(it) } ?: MaterialTheme.colorScheme.onPrimaryContainer
-    Box(Modifier.size(size.dp).background(bg, shapes[style.shape].second), Alignment.Center) {
-        if (mask != null) Image(mask.asImageBitmap(), null, Modifier.size((size * 0.56f).dp),
+fun Label(text: String) = Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)
+
+@Composable
+private fun Tool(icon: Int, name: String, on: Boolean = false, click: () -> Unit) {
+    FilledIconToggleButton(on, { click() }, Modifier.size(56.dp)) { Icon(painterResource(icon), name) }
+}
+
+@Composable
+fun ScreenTitle(text: String, back: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Tool(R.drawable.ic_arrow_back, "Back", click = back)
+        Text(text, fontFamily = title, style = MaterialTheme.typography.headlineLarge, maxLines = 1)
+    }
+}
+
+/** A glyph exactly as the pack will draw it. */
+@Composable
+private fun Glyph(mask: Bitmap?, style: Style, pkg: String, frame: Edits.Frame = Edits.Frame(), size: Int = 72) {
+    val bg = style.background?.let { Color(it) } ?: MaterialTheme.colorScheme.let { if (isSystemInDarkTheme()) dynamicDarkColorScheme(LocalContext.current).primaryContainer else dynamicLightColorScheme(LocalContext.current).primaryContainer }
+    val fg = style.foreground?.let { Color(it) } ?: (if (isSystemInDarkTheme()) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)).onPrimaryContainer
+    val shape = shapeOf(shapeFor(style.shape, pkg))
+    val box = if (style.background == 0) Modifier.size(size.dp) else Modifier.size(size.dp).clip(shape).background(bg)
+    Box(box, Alignment.Center) {
+        if (mask != null) Image(mask.asImageBitmap(), null,
+            Modifier.size((size * 0.56f * frame.size).dp).offset((frame.x * size / 2).dp, (frame.y * size / 2).dp),
             colorFilter = ColorFilter.tint(fg))
         else Text("?", color = fg)
     }
@@ -76,17 +116,21 @@ private fun Glyph(mask: Bitmap?, style: Style, size: Int = 72) {
 @Composable
 private fun Screen() {
     val c = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
     val apps = remember { mutableStateListOf<App>() }
     val saved = remember { c.getSharedPreferences("picks", Context.MODE_PRIVATE) }
     val picks = remember { mutableStateMapOf<String, String>().apply { saved.all.forEach { (k, v) -> put(k, v as String) } } }
-    fun picked(a: App) = a.options.find { it.name == picks[a.pkg] } ?: a.options.firstOrNull()
-    var filter by remember { mutableStateOf("All") }
-    var open by remember { mutableStateOf<App?>(null) }
-    var total by remember { mutableIntStateOf(0) }
+    val frames = remember { mutableStateMapOf<String, Edits.Frame>().apply { putAll(Edits.frames(c)) } }
     var style by remember { mutableStateOf(Style.load(c)) }
     var styling by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf<String?>(null) }
+    var total by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val grid = rememberLazyGridState()
+    fun picked(a: App) = a.options.find { it.name == picks[a.pkg] } ?: a.options.firstOrNull()
+    fun toast(text: String) = android.widget.Toast.makeText(c, text, android.widget.Toast.LENGTH_LONG).show()
+
     LaunchedEffect(Unit) {
         apps.clear()
         val pm = c.packageManager
@@ -98,89 +142,126 @@ private fun Screen() {
         total = found.size
         for ((pkg, label) in found) withContext(Dispatchers.Default) { load(c, pkg, label) }?.let { apps += it }
     }
-    fun native(a: App) = a.options.firstOrNull()?.name == "Native"
-    val shown = apps.filter { filter == "All" || native(it) == (filter == "Native") }
-    Scaffold(topBar = { TopAppBar(title = { Text("K100  ${apps.size}/$total") }, actions = {
-        TextButton({ styling = true }) { Text("Style") }
-        Button(enabled = !busy && total > 0 && apps.size == total, onClick = {
-            busy = true
-            val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
-            scope.launch {
-                try {
-                    withContext(Dispatchers.Default) { Export.run(c, masks, style) }
-                } catch (e: Exception) {
-                    android.util.Log.e("K100", "export", e)
-                    android.widget.Toast.makeText(c, "Export failed: $e", android.widget.Toast.LENGTH_LONG).show()
-                }
-                busy = false
-            }
-        }) { Text(if (busy) "Building" else "Export") }
-    }) }) { pad ->
-        LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All", "Native", "Generated").forEach { f -> FilterChip(filter == f, { filter = f }, { Text(f) }) }
-                }
-            }
-            items(shown, key = { it.pkg }) { a ->
-                ElevatedCard(onClick = { open = a }) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Image(a.original.asImageBitmap(), null, Modifier.size(64.dp))
-                            Glyph(picked(a)?.mask, style, 64)
-                        }
-                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+
+    val current = apps.find { it.pkg == open }
+    BackHandler(current != null || styling || query != null) {
+        if (current != null) open = null else if (styling) styling = false else query = null
+    }
+    if (current != null) {
+        EditorScreen(current, style, picks[current.pkg], frames[current.pkg] ?: Edits.Frame(), close = { open = null },
+            pick = { picks[current.pkg] = it; saved.edit().putString(current.pkg, it).apply() },
+            frame = { frames[current.pkg] = it; Edits.setFrame(c, current.pkg, it) },
+            rebuild = { reset, change ->
+                scope.launch {
+                    try {
+                        val fresh = withContext(Dispatchers.Default) { change(); load(c, current.pkg, current.label) } ?: return@launch
+                        picks.remove(current.pkg)
+                        saved.edit().remove(current.pkg).apply()
+                        if (reset) frames.remove(current.pkg)
+                        val at = apps.indexOfFirst { it.pkg == current.pkg }
+                        if (at >= 0) apps[at] = fresh
+                    } catch (e: Exception) {
+                        toast("Could not use that: ${e.message}")
                     }
+                }
+            })
+    } else if (styling) {
+        StyleScreen(style, { style = it; it.save(c) }, { styling = false })
+    } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text("K100", fontFamily = title, style = MaterialTheme.typography.displayLarge)
+            Label(if (apps.size < total) "${apps.size}/$total" else "$total GLYPHS")
+        }
+        HorizontalDivider()
+        val shown = apps.filter { a -> query.orEmpty().let { a.label.contains(it, ignoreCase = true) } }
+        LazyVerticalGrid(GridCells.Fixed(4), Modifier.weight(1f), state = grid, contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            items(shown, key = { it.pkg }) { a ->
+                var peek by remember { mutableStateOf(false) }
+                Column(Modifier.combinedClickable(onClick = { if (peek) peek = false else open = a.pkg }, onLongClick = { peek = !peek }),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (peek) Image(a.original.asImageBitmap(), "Original icon", Modifier.size(72.dp))
+                    else Glyph(picked(a)?.mask, style, a.pkg, frames[a.pkg] ?: Edits.Frame())
+                    Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        // the search button grows into the bar: one container, animating between its two sizes
+        AnimatedContent(query != null, Modifier.padding(16.dp),
+            transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform()) }, label = "search") { searching ->
+            if (searching) TextField(query.orEmpty(), { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("Search glyphs") }, shape = CircleShape,
+                trailingIcon = { IconButton({ query = null }) { Icon(painterResource(R.drawable.ic_close), "Close search") } })
+            else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                Tool(R.drawable.ic_search, "Search") { query = "" }
+                Tool(R.drawable.ic_palette, "Style") { styling = true }
+                Spacer(Modifier.weight(1f))
+                Button(enabled = !busy && total > 0 && apps.size == total, modifier = Modifier.height(56.dp), onClick = {
+                    busy = true
+                    val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
+                    val framing = frames.toMap()
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.Default) { Export.run(c, masks, style, framing) }
+                        } catch (e: Exception) {
+                            android.util.Log.e("K100", "export", e)
+                            toast("Export failed: $e")
+                        }
+                        busy = false
+                    }
+                }) {
+                    Icon(painterResource(R.drawable.ic_ios_share), null)
+                    Spacer(Modifier.width(8.dp))
+                    Label(if (busy) "BUILDING" else "EXPORT")
                 }
             }
         }
     }
-    if (styling) StyleSheet(style, { style = it; it.save(c) }, { styling = false })
-    open?.let { a ->
-        var cropping by remember(a.pkg) { mutableStateOf(false) }
-        var tapping by remember(a.pkg) { mutableStateOf(false) }
-        fun rebuild(change: () -> Unit) {
-            scope.launch {
-                try {
-                    val fresh = withContext(Dispatchers.Default) { change(); load(c, a.pkg, a.label) } ?: return@launch
-                    picks.remove(a.pkg)
-                    saved.edit().remove(a.pkg).apply()
-                    val at = apps.indexOfFirst { it.pkg == a.pkg }
-                    if (at >= 0) apps[at] = fresh
-                    open = fresh
-                    cropping = false
-                    tapping = false
-                } catch (e: Exception) {
-                    android.widget.Toast.makeText(c, "Could not use that: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+}
+
+@Composable
+private fun EditorScreen(a: App, style: Style, picked: String?, framing: Edits.Frame, close: () -> Unit,
+    pick: (String) -> Unit, frame: (Edits.Frame) -> Unit, rebuild: (Boolean, () -> Unit) -> Unit) {
+    val c = LocalContext.current.applicationContext
+    var tool by remember(a.pkg) { mutableIntStateOf(0) }
+    val chosen = a.options.find { it.name == picked } ?: a.options.firstOrNull()
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { ScreenTitle(a.label, close) }
+            Tool(R.drawable.ic_restart_alt, "Reset") { rebuild(true) { Edits.reset(c, a.pkg) } }
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Glyph(chosen?.mask, style, a.pkg, framing, 200)
+            when (tool) {
+                0 -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    a.options.forEachIndexed { i, o ->
+                        Column(Modifier.clickable { pick(o.name) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Glyph(o.mask, style, a.pkg)
+                            Label(if (i == 0 && o.name !in listOf("Tapped", "Imported", "Hand-made")) "Auto" else o.name)
+                        }
+                    }
+                }
+                1 -> Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild(false) { Edits.setCrop(c, a.pkg, r); Edits.clearTapped(c, a.pkg) } }
+                2 -> RegionPicker(a.art, Edits.tapped(c, a.pkg), style, { m, s -> Glyph(m, s, a.pkg) }) { t ->
+                    rebuild(false) { Edits.setTapped(c, a.pkg, t) }
+                }
+                3 -> ImportButton { uri -> rebuild(false) { Edits.import(c, a.pkg, uri) } }
+                else -> {
+                    Label("SIZE")
+                    Slider(framing.size, { frame(framing.copy(size = it)) }, valueRange = 0.6f..2f)
+                    Label("LEFT AND RIGHT")
+                    Slider(framing.x, { frame(framing.copy(x = it)) }, valueRange = -0.8f..0.8f)
+                    Label("UP AND DOWN")
+                    Slider(framing.y, { frame(framing.copy(y = it)) }, valueRange = -0.8f..0.8f)
                 }
             }
         }
-        ModalBottomSheet(onDismissRequest = { open = null }) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(a.label, style = MaterialTheme.typography.headlineSmall)
-                if (cropping) Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild { Edits.setCrop(c, a.pkg, r); Edits.clearTapped(c, a.pkg) } }
-                else if (tapping) RegionPicker(a.art, Edits.tapped(c, a.pkg), style, { m, s -> Glyph(m, s) }) { t ->
-                    rebuild { Edits.setTapped(c, a.pkg, t) }
-                } else {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        a.options.forEachIndexed { i, o ->
-                            Column(Modifier.clickable { picks[a.pkg] = o.name; saved.edit().putString(a.pkg, o.name).apply(); open = null },
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                Glyph(o.mask, style)
-                                val auto = i == 0 && o.name != "Tapped" && o.name != "Imported" && o.name != "Hand-made"
-                                Text(if (auto) "Auto" else o.name, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ cropping = true }) { Text("Crop") }
-                        OutlinedButton({ tapping = true }) { Text("Parts") }
-                        ImportButton { uri -> rebuild { Edits.import(c, a.pkg, uri) } }
-                        TextButton({ rebuild { Edits.reset(c, a.pkg) } }) { Text("Reset") }
-                    }
-                }
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Row(Modifier.padding(8.dp), Arrangement.spacedBy(4.dp)) {
+                listOf(R.drawable.ic_auto_awesome to "Method", R.drawable.ic_crop to "Crop", R.drawable.ic_category to "Parts",
+                    R.drawable.ic_upload_file to "Import", R.drawable.ic_fit_screen to "Frame")
+                    .forEachIndexed { i, t -> Tool(t.first, t.second, tool == i) { tool = i } }
             }
         }
     }

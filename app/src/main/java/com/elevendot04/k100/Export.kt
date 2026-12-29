@@ -20,17 +20,18 @@ import kotlin.math.max
 
 /** Renders every glyph in the chosen style, then builds, signs and installs the pack. */
 object Export {
-    fun run(c: Context, masks: List<Pair<String, Bitmap>>, style: Style) {
+    fun run(c: Context, masks: List<Pair<String, Bitmap>>, style: Style, frames: Map<String, Edits.Frame>) {
         val icons = masks.mapNotNull { (pkg, mask) ->
             val component = c.packageManager.getLaunchIntentForPackage(pkg)?.component ?: return@mapNotNull null
-            PackWriter.Icon(component.flattenToString(), glyph(mask))
+            val shape = shapeFor(style.shape, pkg)
+            PackWriter.Icon(component.flattenToString(), glyph(mask, shape, style.background == 0, frames[pkg] ?: Edits.Frame()), shape)
         }
         val unsigned = File(c.cacheDir, "pack-unsigned.apk")
         val signed = File(c.cacheDir, "pack.apk")
         // a fixed colour is the same in both modes; dynamic points at the wallpaper palette
         fun paint(fixed: Int?, system: Int) =
             if (fixed != null) PackWriter.Paint(false, fixed) else PackWriter.Paint(true, system)
-        PackWriter.write(unsigned, icons, (System.currentTimeMillis() / 60000).toInt(), plate(style.shape),
+        PackWriter.write(unsigned, icons, (System.currentTimeMillis() / 60000).toInt(), shapes.indices.map { plate(it) },
             paint(style.background, android.R.color.system_accent1_100),
             paint(style.background, android.R.color.system_accent1_700),
             paint(style.foreground, android.R.color.system_accent1_900),
@@ -40,17 +41,17 @@ object Export {
     }
 
     /** The shape is its own alpha mask, so it scales with the icon and the launcher has nothing to re-mask. */
-    private fun plate(shape: Int): ByteArray = draw { canvas, paint ->
-        // corner percentages match the previews in Style.kt
-        val radius = 192f * listOf(50, 34, 18, 0)[shape] / 100f
-        canvas.drawRoundRect(0f, 0f, 192f, 192f, radius, radius, paint)
-    }
+    private fun plate(shape: Int): ByteArray = draw { canvas, paint -> canvas.drawPath(shapePath(shape, 192f), paint) }
 
-    private fun glyph(mask: Bitmap): ByteArray = draw { canvas, paint ->
-        val scale = 192f * 0.56f / max(mask.width, mask.height)
+    private fun glyph(mask: Bitmap, shape: Int, bare: Boolean, f: Edits.Frame): ByteArray = draw { canvas, paint ->
+        // framing may push art past the edge, so it is clipped to the shape unless there is no background
+        if (!bare) canvas.clipPath(shapePath(shape, 192f))
+        val scale = 192f * 0.56f * f.size / max(mask.width, mask.height)
         val w = mask.width * scale
         val h = mask.height * scale
-        canvas.drawBitmap(mask, null, RectF((192 - w) / 2, (192 - h) / 2, (192 + w) / 2, (192 + h) / 2), paint)
+        val x = 96f + f.x * 96f
+        val y = 96f + f.y * 96f
+        canvas.drawBitmap(mask, null, RectF(x - w / 2, y - h / 2, x + w / 2, y + h / 2), paint)
     }
 
     private fun draw(body: (Canvas, Paint) -> Unit): ByteArray {

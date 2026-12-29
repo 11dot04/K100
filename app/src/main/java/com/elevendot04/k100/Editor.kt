@@ -47,7 +47,20 @@ object Edits {
 
     fun clearTapped(c: Context, pkg: String) = tapPrefs(c).edit().remove(pkg).apply()
 
+    /** Size relative to the standard fit, and offsets in half-icons from the centre. */
+    data class Frame(val size: Float = 1f, val x: Float = 0f, val y: Float = 0f)
+
+    private fun framePrefs(c: Context) = c.getSharedPreferences("frames", Context.MODE_PRIVATE)
+
+    fun frames(c: Context): Map<String, Frame> = framePrefs(c).all.mapValues { (_, v) ->
+        val p = (v as String).split(",").map { it.toFloat() }
+        Frame(p[0], p[1], p[2])
+    }
+
+    fun setFrame(c: Context, pkg: String, f: Frame) = framePrefs(c).edit().putString(pkg, "${f.size},${f.x},${f.y}").apply()
+
     fun reset(c: Context, pkg: String) {
+        framePrefs(c).edit().remove(pkg).apply()
         clearTapped(c, pkg)
         crops(c).edit().remove(pkg).apply()
         file(c, pkg).delete()

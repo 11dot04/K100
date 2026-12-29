@@ -28,6 +28,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation("androidx.graphics:graphics-shapes:1.0.1")
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("io.github.reandroid:ARSCLib:1.4.0")
     implementation("com.android.tools.build:apksig:8.7.3")

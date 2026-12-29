@@ -19,7 +19,8 @@ public final class PackWriter {
     public static final class Icon {
         final String component;
         final byte[] png;
-        public Icon(String component, byte[] png) { this.component = component; this.png = png; }
+        final int plate;
+        public Icon(String component, byte[] png, int plate) { this.component = component; this.png = png; this.plate = plate; }
     }
 
     /** A colour for one mode: either a literal ARGB value or a reference to a system colour. */
@@ -29,7 +30,7 @@ public final class PackWriter {
         public Paint(boolean reference, int value) { this.reference = reference; this.value = value; }
     }
 
-    public static void write(File out, List<Icon> icons, int version, byte[] shape,
+    public static void write(File out, List<Icon> icons, int version, List<byte[]> shapes,
             Paint bgLight, Paint bgDark, Paint fgLight, Paint fgDark) throws IOException {
         ApkModule apk = new ApkModule();
         TableBlock table = new TableBlock();
@@ -43,7 +44,8 @@ public final class PackWriter {
         // Android picks the light or night value itself, so the pack follows the system without K100 running
         int background = colour(pkg, "k_bg", bgLight, bgDark);
         int foreground = colour(pkg, "k_fg", fgLight, fgDark);
-        int plate = png(apk, pkg, "shape", shape);
+        int[] plates = new int[shapes.size()];
+        for (int i = 0; i < plates.length; i++) plates[i] = png(apk, pkg, "shape_" + i, shapes.get(i));
         StringBuilder filter = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n");
         for (int i = 0; i < icons.size(); i++) {
             String name = "icon_" + i;
@@ -51,7 +53,7 @@ public final class PackWriter {
             ResXmlDocument layers = new ResXmlDocument();
             ResXmlElement list = layers.newElement("layer-list");
             list.getOrCreateNamespace("http://schemas.android.com/apk/res/android", "android");
-            tinted(list, plate, background);
+            tinted(list, plates[icons.get(i).plate], background);
             tinted(list, glyph, foreground);
             layers.refreshFull();
             String path = "res/drawable/" + name + ".xml";
