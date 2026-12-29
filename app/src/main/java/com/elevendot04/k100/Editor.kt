@@ -34,7 +34,21 @@ object Edits {
 
     fun imported(c: Context, pkg: String): Bitmap? = BitmapFactory.decodeFile(file(c, pkg).path)
 
+    class Tapped(val tolerance: Int, val points: List<Pair<Float, Float>>)
+
+    private fun tapPrefs(c: Context) = c.getSharedPreferences("regions", Context.MODE_PRIVATE)
+
+    fun tapped(c: Context, pkg: String): Tapped? = tapPrefs(c).getString(pkg, null)?.split(";")?.let { parts ->
+        Tapped(parts[0].toInt(), parts.drop(1).map { p -> p.substringBefore(",").toFloat() to p.substringAfter(",").toFloat() })
+    }
+
+    fun setTapped(c: Context, pkg: String, t: Tapped) = tapPrefs(c).edit()
+        .putString(pkg, "${t.tolerance};" + t.points.joinToString(";") { "${it.first},${it.second}" }).apply()
+
+    fun clearTapped(c: Context, pkg: String) = tapPrefs(c).edit().remove(pkg).apply()
+
     fun reset(c: Context, pkg: String) {
+        clearTapped(c, pkg)
         crops(c).edit().remove(pkg).apply()
         file(c, pkg).delete()
     }

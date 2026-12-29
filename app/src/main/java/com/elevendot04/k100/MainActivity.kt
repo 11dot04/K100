@@ -28,7 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>)
+class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>, val art: Bitmap)
 
 private fun load(c: Context, pkg: String, label: String): App? = runCatching {
     val icon = c.packageManager.getApplicationIcon(pkg)
@@ -42,7 +42,13 @@ private fun load(c: Context, pkg: String, label: String): App? = runCatching {
         listOfNotNull(Extractor.trim(b)?.let { Candidate("Hand-made", it) })
     }.orEmpty() else emptyList()
     val own = Edits.imported(c, pkg)?.let { listOf(Candidate("Imported", it)) }.orEmpty()
-    App(pkg, label, original, own + hand + Extractor.candidates(icon, Edits.crop(c, pkg)))
+    val crop = Edits.crop(c, pkg)
+    val art = Extractor.flat(icon, crop)
+    val tapped = Edits.tapped(c, pkg)?.let { t ->
+        val regions = Regions(art, t.tolerance)
+        regions.mask(t.points.map { regions.at(it.first, it.second) }.filter { it >= 0 }.toSet())
+    }?.let { listOf(Candidate("Tapped", it)) }.orEmpty()
+    App(pkg, label, original, tapped + own + hand + Extractor.candidates(icon, crop), art)
 }.getOrNull()
 
 class MainActivity : ComponentActivity() {
@@ -133,6 +139,7 @@ private fun Screen() {
     if (styling) StyleSheet(style, { style = it; it.save(c) }, { styling = false })
     open?.let { a ->
         var cropping by remember(a.pkg) { mutableStateOf(false) }
+        var tapping by remember(a.pkg) { mutableStateOf(false) }
         fun rebuild(change: () -> Unit) {
             scope.launch {
                 try {
@@ -143,6 +150,7 @@ private fun Screen() {
                     if (at >= 0) apps[at] = fresh
                     open = fresh
                     cropping = false
+                    tapping = false
                 } catch (e: Exception) {
                     android.widget.Toast.makeText(c, "Could not use that: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -152,20 +160,23 @@ private fun Screen() {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(a.label, style = MaterialTheme.typography.headlineSmall)
-                if (cropping) Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild { Edits.setCrop(c, a.pkg, r) } }
-                else {
+                if (cropping) Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild { Edits.setCrop(c, a.pkg, r); Edits.clearTapped(c, a.pkg) } }
+                else if (tapping) RegionPicker(a.art, Edits.tapped(c, a.pkg), style, { m, s -> Glyph(m, s) }) { t ->
+                    rebuild { Edits.setTapped(c, a.pkg, t) }
+                } else {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         a.options.forEachIndexed { i, o ->
                             Column(Modifier.clickable { picks[a.pkg] = o.name; saved.edit().putString(a.pkg, o.name).apply(); open = null },
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Glyph(o.mask, style)
-                                val auto = i == 0 && o.name != "Imported" && o.name != "Hand-made"
+                                val auto = i == 0 && o.name != "Tapped" && o.name != "Imported" && o.name != "Hand-made"
                                 Text(if (auto) "Auto" else o.name, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ cropping = true }) { Text("Crop") }
+                        OutlinedButton({ tapping = true }) { Text("Parts") }
                         ImportButton { uri -> rebuild { Edits.import(c, a.pkg, uri) } }
                         TextButton({ rebuild { Edits.reset(c, a.pkg) } }) { Text("Reset") }
                     }

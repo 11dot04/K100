@@ -17,6 +17,20 @@ object Extractor {
         return crisp(if (transparent) art else keyed(art))
     }
 
+    /** The icon's art as one flat square (or cropped rectangle), without the launcher's mask. */
+    fun flat(icon: Drawable, crop: RectF?): Bitmap {
+        val inset = if (icon is AdaptiveIconDrawable) 1f / 6 else 0f
+        val v = crop ?: RectF(0f, 0f, 1f, 1f)
+        fun m(x: Float) = inset + x * (1 - 2 * inset)
+        val area = RectF(m(v.left), m(v.top), m(v.right), m(v.bottom))
+        if (icon !is AdaptiveIconDrawable) return render(icon, area)
+        val out = icon.background?.let { render(it, area) }
+        val fg = icon.foreground?.let { render(it, area) }
+        if (out == null) return fg ?: render(icon, area)
+        fg?.let { Canvas(out).drawBitmap(it, 0f, 0f, null) }
+        return out
+    }
+
     /** [crop] is in fractions of the icon as the launcher shows it. */
     fun candidates(icon: Drawable, crop: RectF? = null): List<Candidate> {
         // an adaptive layer is larger than what is shown: only its middle two thirds are visible
