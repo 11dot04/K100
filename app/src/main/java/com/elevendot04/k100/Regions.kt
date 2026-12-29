@@ -5,6 +5,8 @@ import android.graphics.Color
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -91,17 +93,19 @@ class Regions(private val art: Bitmap, tolerance: Int) {
 }
 
 @Composable
-fun RegionPicker(art: Bitmap, start: Edits.Tapped?, style: Style, glyph: @Composable (Bitmap?, Style) -> Unit, done: (Edits.Tapped) -> Unit) {
+fun RegionPicker(art: Bitmap, start: Edits.Tapped?, preview: (Bitmap?) -> Unit, done: (Edits.Tapped) -> Unit) {
     var slider by remember { mutableFloatStateOf((start?.tolerance ?: 24).toFloat()) }
     var tolerance by remember { mutableIntStateOf(slider.toInt()) }
     val regions = remember(tolerance) { Regions(art, tolerance) }
     var kept by remember(regions) {
         mutableStateOf(start?.takeIf { it.tolerance == tolerance }?.points?.map { regions.at(it.first, it.second) }?.toSet() ?: regions.inner())
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+    LaunchedEffect(regions, kept) { preview(regions.mask(kept)) }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Tap a part to keep or drop it")
         Image(remember(regions, kept) { regions.preview(kept) }.asImageBitmap(), null,
-            Modifier.width(260.dp).aspectRatio(art.width.toFloat() / art.height).pointerInput(regions) {
+            Modifier.width(220.dp).aspectRatio(art.width.toFloat() / art.height).pointerInput(regions) {
                 detectTapGestures { p ->
                     val id = regions.at(p.x / size.width, p.y / size.height)
                     if (id >= 0) kept = if (id in kept) kept - id else kept + id
@@ -109,7 +113,7 @@ fun RegionPicker(art: Bitmap, start: Edits.Tapped?, style: Style, glyph: @Compos
             })
         Text("Fewer parts to more parts")
         Slider(70f - slider, { slider = 70f - it }, valueRange = 0f..62f, onValueChangeFinished = { tolerance = slider.toInt() })
-        glyph(remember(regions, kept) { regions.mask(kept) }, style)
+        }
         Button({ done(Edits.Tapped(tolerance, regions.points(kept))) }, enabled = kept.isNotEmpty()) { Text("Use these parts") }
     }
 }

@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -93,8 +95,9 @@ fun Cropper(icon: Bitmap, start: RectF?, done: (RectF) -> Unit) {
     var x by remember { mutableStateOf((start?.left ?: 0f)..(start?.right ?: 1f)) }
     var y by remember { mutableStateOf((start?.top ?: 0f)..(start?.bottom ?: 1f)) }
     val line = MaterialTheme.colorScheme.primary
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(220.dp)) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(200.dp)) {
             Image(icon.asImageBitmap(), null, Modifier.fillMaxSize())
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(line, Offset(x.start * size.width, y.start * size.height),
@@ -105,6 +108,7 @@ fun Cropper(icon: Bitmap, start: RectF?, done: (RectF) -> Unit) {
         RangeSlider(x, { if (it.endInclusive - it.start >= 0.15f) x = it })
         Text("Top and bottom")
         RangeSlider(y, { if (it.endInclusive - it.start >= 0.15f) y = it })
+        }
         Button({ done(RectF(x.start, y.start, x.endInclusive, y.endInclusive)) }) { Text("Use this crop") }
     }
 }

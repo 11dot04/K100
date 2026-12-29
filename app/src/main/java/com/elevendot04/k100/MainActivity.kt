@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class, androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 package com.elevendot04.k100
 
 import android.content.Context
@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
@@ -69,9 +70,11 @@ class MainActivity : ComponentActivity() {
             val back = if (dark) ink else paper
             val card = if (dark) Color(0xFF2C2C2C) else Color(0xFFE4E0D6)
             val base = if (dark) darkColorScheme() else lightColorScheme()
-            MaterialTheme(base.copy(primary = on, onPrimary = back, background = back, onBackground = on, surface = back,
+            MaterialExpressiveTheme(motionScheme = MotionScheme.expressive(), colorScheme = base.copy(primary = on, onPrimary = back, background = back, onBackground = on, surface = back,
                 onSurface = on, surfaceContainerHighest = card, surfaceContainerLow = back,
-                secondaryContainer = card, onSecondaryContainer = on)) {
+                secondaryContainer = card, onSecondaryContainer = on, surfaceContainer = card, surfaceContainerHigh = card,
+                surfaceContainerLowest = back, surfaceVariant = card, onSurfaceVariant = on, primaryContainer = card,
+                onPrimaryContainer = on, outlineVariant = card)) {
                 Surface(Modifier.fillMaxSize()) { Screen() }
             }
         }
@@ -145,8 +148,14 @@ private fun Screen() {
     BackHandler(current != null || styling || query != null) {
         if (current != null) open = null else if (styling) styling = false else query = null
     }
-    if (current != null) {
-        EditorScreen(current, style, picks[current.pkg], frames[current.pkg] ?: Edits.Frame(), close = { open = null },
+    SharedTransitionLayout {
+    AnimatedContent(open ?: if (styling) "style" else "", label = "screen") { screen ->
+    @Composable
+    fun shared(key: String) = Modifier.sharedBounds(rememberSharedContentState(key), this@AnimatedContent)
+    val shownApp = apps.find { it.pkg == screen }
+    if (shownApp != null) {
+        val current = shownApp
+        EditorScreen(current, shared("glyph-" + current.pkg), style, picks[current.pkg], frames[current.pkg] ?: Edits.Frame(), close = { open = null },
             pick = { picks[current.pkg] = it; saved.edit().putString(current.pkg, it).apply() },
             frame = { frames[current.pkg] = it; Edits.setFrame(c, current.pkg, it) },
             rebuild = { reset, change ->
@@ -163,7 +172,7 @@ private fun Screen() {
                     }
                 }
             })
-    } else if (styling) {
+    } else if (screen == "style") {
         StyleScreen(style, { style = it; it.save(c) }, { styling = false })
     } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -172,65 +181,84 @@ private fun Screen() {
         }
         HorizontalDivider()
         val shown = apps.filter { a -> query.orEmpty().let { a.label.contains(it, ignoreCase = true) } }
-        LazyVerticalGrid(GridCells.Fixed(4), Modifier.weight(1f), state = grid, contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            items(shown, key = { it.pkg }) { a ->
-                var peek by remember { mutableStateOf(false) }
-                Column(Modifier.combinedClickable(onClick = { if (peek) peek = false else open = a.pkg }, onLongClick = { peek = !peek }),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (peek) Image(a.original.asImageBitmap(), "Original icon", Modifier.size(72.dp))
-                    else Glyph(picked(a)?.mask, style, a.pkg, frames[a.pkg] ?: Edits.Frame())
-                    Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+        Box(Modifier.weight(1f)) {
+            LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), state = grid,
+                contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 104.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                items(shown, key = { it.pkg }) { a ->
+                    var peek by remember { mutableStateOf(false) }
+                    Column(Modifier.animateItem().combinedClickable(onClick = { if (peek) peek = false else open = a.pkg }, onLongClick = { peek = !peek }),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(shared("glyph-" + a.pkg)) {
+                            if (peek) Image(a.original.asImageBitmap(), "Original icon", Modifier.size(72.dp))
+                            else Glyph(picked(a)?.mask, style, a.pkg, frames[a.pkg] ?: Edits.Frame())
+                        }
+                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
-        }
-        // the search button grows into the bar: one container, animating between its two sizes
-        AnimatedContent(query != null, Modifier.padding(16.dp),
-            transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform()) }, label = "search") { searching ->
-            if (searching) TextField(query.orEmpty(), { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("Search glyphs") }, shape = CircleShape,
-                trailingIcon = { IconButton({ query = null }) { Icon(painterResource(R.drawable.ic_close), "Close search") } })
-            else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-                Tool(R.drawable.ic_search, "Search") { query = "" }
-                Tool(R.drawable.ic_palette, "Style") { styling = true }
-                Spacer(Modifier.weight(1f))
-                Button(enabled = !busy && total > 0 && apps.size == total, modifier = Modifier.height(56.dp), onClick = {
-                    busy = true
-                    val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
-                    val framing = frames.toMap()
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.Default) { Export.run(c, masks, style, framing) }
-                        } catch (e: Exception) {
-                            android.util.Log.e("K100", "export", e)
-                            toast("Export failed: $e")
+            if (apps.size < total) LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
+            // icons fade out under the floating bar instead of being sliced off above it
+            val back = MaterialTheme.colorScheme.background
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, back.copy(alpha = 0.9f), back))).padding(16.dp)) {
+                SharedTransitionLayout {
+                    AnimatedContent(query != null, label = "search") { searching ->
+                        val box = Modifier.sharedBounds(rememberSharedContentState("search"), this@AnimatedContent)
+                        if (searching) TextField(query.orEmpty(), { query = it }, box.fillMaxWidth(), singleLine = true,
+                            placeholder = { Text("Search glyphs") }, shape = CircleShape,
+                            trailingIcon = { IconButton({ query = null }) { Icon(painterResource(R.drawable.ic_close), "Close search") } })
+                        else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween), Alignment.CenterVertically) {
+                            ToggleButton(false, { query = "" }, box.height(56.dp), shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()) {
+                                Icon(painterResource(R.drawable.ic_search), "Search")
+                            }
+                            ToggleButton(false, { styling = true }, Modifier.height(56.dp), shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()) {
+                                Icon(painterResource(R.drawable.ic_palette), "Style")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Button(shapes = ButtonDefaults.shapes(), enabled = !busy && total > 0 && apps.size == total, modifier = Modifier.height(56.dp), onClick = {
+                                busy = true
+                                val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
+                                val framing = frames.toMap()
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.Default) { Export.run(c, masks, style, framing) }
+                                    } catch (e: Exception) {
+                                        android.util.Log.e("K100", "export", e)
+                                        toast("Export failed: $e")
+                                    }
+                                    busy = false
+                                }
+                            }) {
+                                if (busy) LoadingIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onPrimary)
+                                else Icon(painterResource(R.drawable.ic_ios_share), null)
+                                Spacer(Modifier.width(8.dp))
+                                Label(if (busy) "BUILDING" else "EXPORT")
+                            }
                         }
-                        busy = false
                     }
-                }) {
-                    Icon(painterResource(R.drawable.ic_ios_share), null)
-                    Spacer(Modifier.width(8.dp))
-                    Label(if (busy) "BUILDING" else "EXPORT")
                 }
             }
         }
     }
+    }
+    }
 }
 
 @Composable
-private fun EditorScreen(a: App, style: Style, picked: String?, framing: Edits.Frame, close: () -> Unit,
+private fun EditorScreen(a: App, shared: Modifier, style: Style, picked: String?, framing: Edits.Frame, close: () -> Unit,
     pick: (String) -> Unit, frame: (Edits.Frame) -> Unit, rebuild: (Boolean, () -> Unit) -> Unit) {
     val c = LocalContext.current.applicationContext
     var tool by remember(a.pkg) { mutableIntStateOf(0) }
+    var draft by remember(a.pkg, tool) { mutableStateOf<Bitmap?>(null) }
     val chosen = a.options.find { it.name == picked } ?: a.options.firstOrNull()
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { ScreenTitle(a.label, close) }
             Tool(R.drawable.ic_restart_alt, "Reset") { rebuild(true) { Edits.reset(c, a.pkg) } }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+        Box(shared.padding(vertical = 12.dp)) { Glyph(draft ?: chosen?.mask, style, a.pkg, framing, if (tool == 0 || tool == 3) 200 else 136) }
+        Column(Modifier.weight(1f).fillMaxWidth().then(if (tool == 1 || tool == 2) Modifier else Modifier.verticalScroll(rememberScrollState())),
             verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Glyph(chosen?.mask, style, a.pkg, framing, 200)
             when (tool) {
                 0 -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     a.options.forEachIndexed { i, o ->
@@ -241,7 +269,7 @@ private fun EditorScreen(a: App, style: Style, picked: String?, framing: Edits.F
                     }
                 }
                 1 -> Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild(false) { Edits.setCrop(c, a.pkg, r); Edits.clearTapped(c, a.pkg) } }
-                2 -> RegionPicker(a.art, Edits.tapped(c, a.pkg), style, { m, s -> Glyph(m, s, a.pkg) }) { t ->
+                2 -> RegionPicker(a.art, Edits.tapped(c, a.pkg), { draft = it }) { t ->
                     rebuild(false) { Edits.setTapped(c, a.pkg, t) }
                 }
                 3 -> ImportButton { uri -> rebuild(false) { Edits.import(c, a.pkg, uri) } }
