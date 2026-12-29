@@ -41,7 +41,8 @@ private fun load(c: Context, pkg: String, label: String): App? = runCatching {
         d.draw(Canvas(b))
         listOfNotNull(Extractor.trim(b)?.let { Candidate("Hand-made", it) })
     }.orEmpty() else emptyList()
-    App(pkg, label, original, hand + Extractor.candidates(icon))
+    val own = Edits.imported(c, pkg)?.let { listOf(Candidate("Imported", it)) }.orEmpty()
+    App(pkg, label, original, own + hand + Extractor.candidates(icon, Edits.crop(c, pkg)))
 }.getOrNull()
 
 class MainActivity : ComponentActivity() {
@@ -131,17 +132,42 @@ private fun Screen() {
     }
     if (styling) StyleSheet(style, { style = it; it.save(c) }, { styling = false })
     open?.let { a ->
+        var cropping by remember(a.pkg) { mutableStateOf(false) }
+        fun rebuild(change: () -> Unit) {
+            scope.launch {
+                try {
+                    val fresh = withContext(Dispatchers.Default) { change(); load(c, a.pkg, a.label) } ?: return@launch
+                    picks.remove(a.pkg)
+                    saved.edit().remove(a.pkg).apply()
+                    val at = apps.indexOfFirst { it.pkg == a.pkg }
+                    if (at >= 0) apps[at] = fresh
+                    open = fresh
+                    cropping = false
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(c, "Could not use that: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         ModalBottomSheet(onDismissRequest = { open = null }) {
-            Text(a.label, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
-            Row(Modifier.fillMaxWidth().padding(24.dp), Arrangement.SpaceEvenly) {
-                a.options.forEachIndexed { i, o ->
-                    Column(Modifier.clickable {
-                        if (i == 0) { picks.remove(a.pkg); saved.edit().remove(a.pkg).apply() }
-                        else { picks[a.pkg] = o.name; saved.edit().putString(a.pkg, o.name).apply() }
-                        open = null
-                    }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Glyph(o.mask, style)
-                        Text(if (i == 0) "Auto" else o.name, style = MaterialTheme.typography.labelMedium)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(a.label, style = MaterialTheme.typography.headlineSmall)
+                if (cropping) Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild { Edits.setCrop(c, a.pkg, r) } }
+                else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        a.options.forEachIndexed { i, o ->
+                            Column(Modifier.clickable { picks[a.pkg] = o.name; saved.edit().putString(a.pkg, o.name).apply(); open = null },
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Glyph(o.mask, style)
+                                val auto = i == 0 && o.name != "Imported" && o.name != "Hand-made"
+                                Text(if (auto) "Auto" else o.name, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ cropping = true }) { Text("Crop") }
+                        ImportButton { uri -> rebuild { Edits.import(c, a.pkg, uri) } }
+                        TextButton({ rebuild { Edits.reset(c, a.pkg) } }) { Text("Reset") }
                     }
                 }
             }

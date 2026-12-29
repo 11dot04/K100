@@ -11,14 +11,25 @@ class Candidate(val name: String, val mask: Bitmap)
 object Extractor {
     private const val N = 432
 
-    fun candidates(icon: Drawable): List<Candidate> {
+    /** Alpha mask for an imported file. */
+    fun mask(art: Bitmap): Bitmap {
+        val transparent = pixels(art).count { it ushr 24 < 100 } > art.width * art.height / 50
+        return crisp(if (transparent) art else keyed(art))
+    }
+
+    /** [crop] is in fractions of the icon as the launcher shows it. */
+    fun candidates(icon: Drawable, crop: RectF? = null): List<Candidate> {
+        // an adaptive layer is larger than what is shown: only its middle two thirds are visible
+        val inset = if (icon is AdaptiveIconDrawable) 1f / 6 else 0f
+        val area = crop?.let { fun m(v: Float) = inset + v * (1 - 2 * inset)
+            RectF(m(it.left), m(it.top), m(it.right), m(it.bottom)) } ?: RectF(0f, 0f, 1f, 1f)
         if (icon !is AdaptiveIconDrawable) {
-            val m = trim(crisp(keyed(render(icon)))) ?: return emptyList()
+            val m = trim(crisp(keyed(render(icon, area)))) ?: return emptyList()
             return listOf(Candidate("Flat icon", m))
         }
-        val native = icon.monochrome?.let { trim(render(it)) }
-        val fg = icon.foreground?.let { render(it) }
-        val bg = icon.background?.let { render(it) }
+        val native = icon.monochrome?.let { trim(render(it, area)) }
+        val fg = icon.foreground?.let { render(it, area) }
+        val bg = icon.background?.let { render(it, area) }
         val fore = fg?.let { crisp(it) }
         val inside = fg?.let { crisp(keyed(it)) }
         val layers = if (fg != null && bg != null) crisp(subtract(fg, bg)) else null
@@ -47,13 +58,16 @@ object Extractor {
         if (native != null) return out
         // a near-solid rectangle is a leftover badge, never a glyph: it must not be the automatic pick
         fun solid(c: Candidate) = coverage(c.mask) > 0.88f
-        return out.sortedBy { if (solid(it)) 2 else if (it.name == auto) 0 else 1 }
+        return out.sortedBy { if (coverage(it.mask) > 0.985f) 3 else if (solid(it)) 2 else if (it.name == auto) 0 else 1 }
     }
 
-    private fun render(d: Drawable): Bitmap {
-        val b = Bitmap.createBitmap(N, N, Bitmap.Config.ARGB_8888)
-        d.setBounds(0, 0, N, N)
-        d.draw(Canvas(b))
+    private fun render(d: Drawable, area: RectF): Bitmap {
+        val full = N / maxOf(area.width(), area.height())
+        val b = Bitmap.createBitmap((area.width() * full).toInt(), (area.height() * full).toInt(), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(b)
+        canvas.translate(-area.left * full, -area.top * full)
+        d.setBounds(0, 0, full.toInt(), full.toInt())
+        d.draw(canvas)
         return b
     }
 

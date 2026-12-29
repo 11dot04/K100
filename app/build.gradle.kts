@@ -28,6 +28,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("io.github.reandroid:ARSCLib:1.4.0")
     implementation("com.android.tools.build:apksig:8.7.3")
     val compose = "1.13.0-beta02"
