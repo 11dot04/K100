@@ -22,7 +22,11 @@ import kotlin.math.max
 object Export {
     fun run(c: Context, masks: List<Pair<String, Bitmap>>, style: Style, frames: Map<String, Edits.Frame>) {
         val icons = masks.mapNotNull { (pkg, mask) ->
-            val component = c.packageManager.getLaunchIntentForPackage(pkg)?.component ?: return@mapNotNull null
+            // packages without a launcher entry are mapped through their first activity
+            val component = c.packageManager.getLaunchIntentForPackage(pkg)?.component
+                ?: c.packageManager.getPackageInfo(pkg, android.content.pm.PackageManager.GET_ACTIVITIES)
+                    .activities?.firstOrNull()?.let { android.content.ComponentName(pkg, it.name) }
+                ?: return@mapNotNull null
             val shape = shapeFor(style.shape, pkg)
             PackWriter.Icon(component.flattenToString(), glyph(mask, shape, style.background == 0, frames[pkg] ?: Edits.Frame()), shape)
         }

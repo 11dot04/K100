@@ -43,7 +43,21 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>, val art: Bitmap)
+class App(val pkg: String, val label: String, val original: Bitmap, val options: List<Candidate>, val art: Bitmap, val system: Boolean = false)
+
+private val blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
+/** What the list keeps per app: only the chosen glyph, at export size. Holding every candidate runs out of memory. */
+private fun App.slim(pick: String?, system: Boolean): App {
+    val chosen = options.find { it.name == pick } ?: options.firstOrNull()
+    val small = chosen?.let {
+        val scale = minOf(1f, 216f / maxOf(it.mask.width, it.mask.height))
+        val mask = if (scale == 1f) it.mask else Bitmap.createScaledBitmap(it.mask,
+            maxOf(1, (it.mask.width * scale).toInt()), maxOf(1, (it.mask.height * scale).toInt()), true)
+        Candidate(it.name, mask)
+    }
+    return App(pkg, label, original, listOfNotNull(small), blank, system)
+}
 
 private fun load(c: Context, pkg: String, label: String): App? = runCatching {
     val icon = c.packageManager.getApplicationIcon(pkg)
@@ -135,6 +149,8 @@ private fun Screen() {
     var open by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf<String?>(null) }
     var total by remember { mutableIntStateOf(0) }
+    var launchers by remember { mutableIntStateOf(0) }
+    var showSystem by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val grid = rememberLazyGridState()
     fun picked(a: App) = a.options.find { it.name == picks[a.pkg] } ?: a.options.firstOrNull()
@@ -148,8 +164,24 @@ private fun Screen() {
                 .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
                 .filter { it.first != PackWriter.PACKAGE }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
         }
-        total = found.size
-        for ((pkg, label) in found) withContext(Dispatchers.Default) { load(c, pkg, label) }?.let { apps += it }
+        // then everything else that has its own icon: hidden in the grid, always in the pack
+        val hidden = withContext(Dispatchers.Default) {
+            val launchable = found.map { it.first }.toSet() + PackWriter.PACKAGE
+            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+                .filter { it.icon != 0 && it.packageName !in launchable }
+                .filter { runCatching { !pm.getPackageInfo(it.packageName, PackageManager.GET_ACTIVITIES).activities.isNullOrEmpty() }.getOrDefault(false) }
+                .map { it.packageName to it.loadLabel(pm).toString() }
+        }
+        launchers = found.size
+        total = found.size + hidden.size
+        for ((index, entry) in (found + hidden).withIndex()) {
+            val (pkg, label) = entry
+            val app = withContext(Dispatchers.Default) { load(c, pkg, label)?.slim(picks[pkg], index >= found.size) }
+            if (app != null) apps += app else {
+                total--
+                if (index < found.size) launchers--
+            }
+        }
     }
 
     val current = apps.find { it.pkg == open }
@@ -163,8 +195,14 @@ private fun Screen() {
     val shownApp = apps.find { it.pkg == screen }
     if (shownApp != null) {
         val current = shownApp
-        EditorScreen(current, shared("glyph-" + current.pkg), style, picks[current.pkg], frames[current.pkg] ?: Edits.Frame(), close = { open = null },
-            pick = { picks[current.pkg] = it; saved.edit().putString(current.pkg, it).apply() },
+        var full by remember(current.pkg) { mutableStateOf<App?>(null) }
+        LaunchedEffect(current.pkg) { full = withContext(Dispatchers.Default) { load(c, current.pkg, current.label) } }
+        fun keep(app: App, pick: String?) {
+            val at = apps.indexOfFirst { it.pkg == app.pkg }
+            if (at >= 0) apps[at] = app.slim(pick, current.system)
+        }
+        EditorScreen(full ?: current, shared("glyph-" + current.pkg), style, picks[current.pkg], frames[current.pkg] ?: Edits.Frame(), close = { open = null },
+            pick = { picks[current.pkg] = it; saved.edit().putString(current.pkg, it).apply(); full?.let { app -> keep(app, it) } },
             frame = { frames[current.pkg] = it; Edits.setFrame(c, current.pkg, it) },
             rebuild = { reset, change ->
                 scope.launch {
@@ -173,8 +211,8 @@ private fun Screen() {
                         picks.remove(current.pkg)
                         saved.edit().remove(current.pkg).apply()
                         if (reset) frames.remove(current.pkg)
-                        val at = apps.indexOfFirst { it.pkg == current.pkg }
-                        if (at >= 0) apps[at] = fresh
+                        full = fresh
+                        keep(fresh, null)
                     } catch (e: Exception) {
                         toast("Could not use that: ${e.message}")
                     }
@@ -185,10 +223,14 @@ private fun Screen() {
     } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("K100", fontFamily = title, style = MaterialTheme.typography.displayLarge)
-            Label(if (apps.size < total) "${apps.size}/$total" else "$total GLYPHS")
+            Column(horizontalAlignment = Alignment.End) {
+                Label(if (apps.size < total) "${apps.size}/$total" else "${if (showSystem) total else launchers} GLYPHS")
+                ToggleButton(showSystem, { showSystem = it }) { Label("SYSTEM") }
+            }
         }
         HorizontalDivider()
-        val shown = apps.filter { a -> query.orEmpty().let { a.label.contains(it, ignoreCase = true) } }
+        val shown = apps.filter { (showSystem || !it.system) && it.label.contains(query.orEmpty(), ignoreCase = true) }
+            .sortedBy { it.label.lowercase() }
         Box(Modifier.weight(1f)) {
             LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), state = grid,
                 contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 104.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -204,7 +246,7 @@ private fun Screen() {
                     }
                 }
             }
-            if (apps.size < total) LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
+            if (total == 0 || apps.size < launchers) LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
             // icons fade out under the floating bar instead of being sliced off above it
             val back = MaterialTheme.colorScheme.background
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
