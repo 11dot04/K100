@@ -83,7 +83,35 @@ class Regions(private val art: Bitmap, tolerance: Int) {
             }
             if (id in kept && !touching) -1 else 0
         }
-        return Extractor.trim(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888))
+        return Extractor.trim(smooth(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)))
+    }
+
+    /** Turns the pixel staircase into curves: upscale, blur, then tighten the edge back up with some anti-aliasing left. */
+    private fun smooth(hard: Bitmap): Bitmap {
+        val bw = w * 2
+        val bh = h * 2
+        val px = IntArray(bw * bh)
+        Bitmap.createScaledBitmap(hard, bw, bh, true).getPixels(px, 0, bw, 0, 0, bw, bh)
+        var alpha = IntArray(px.size) { px[it] ushr 24 }
+        val r = 3
+        // one box blur along rows, one along columns, done twice
+        repeat(2) {
+            for ((step, length, lines, stride) in listOf(intArrayOf(1, bw, bh, bw), intArrayOf(bw, bh, bw, 1))) {
+                val out = IntArray(alpha.size)
+                for (line in 0 until lines) {
+                    val start = line * stride
+                    var sum = 0
+                    for (i in -r..r) sum += alpha[start + i.coerceIn(0, length - 1) * step]
+                    for (i in 0 until length) {
+                        out[start + i * step] = sum / (2 * r + 1)
+                        sum += alpha[start + (i + r + 1).coerceAtMost(length - 1) * step] - alpha[start + (i - r).coerceAtLeast(0) * step]
+                    }
+                }
+                alpha = out
+            }
+        }
+        val smoothed = IntArray(px.size) { (((alpha[it] - 128) * 3 + 128).coerceIn(0, 255) shl 24) or 0xFFFFFF }
+        return Bitmap.createBitmap(smoothed, bw, bh, Bitmap.Config.ARGB_8888)
     }
 
     fun preview(kept: Set<Int>): Bitmap {

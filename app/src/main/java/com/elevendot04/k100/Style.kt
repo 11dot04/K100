@@ -91,6 +91,8 @@ fun StyleScreen(style: Style, change: (Style) -> Unit, close: () -> Unit) {
         Colours(style.background, true) { change(style.copy(background = it)) }
         Label("GLYPH")
         Colours(style.foreground, false) { change(style.copy(foreground = it)) }
+        Label("YOUR EDITS")
+        BackupRow()
     }
 }
 
