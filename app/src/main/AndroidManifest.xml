@@ -5,7 +5,7 @@
         <category android:name="android.intent.category.LAUNCHER" />
     </intent></queries>
     <application android:label="K100" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.K100">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

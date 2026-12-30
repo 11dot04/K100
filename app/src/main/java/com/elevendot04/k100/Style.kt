@@ -120,6 +120,8 @@ private fun Colours(chosen: Int?, none: Boolean, pick: (Int?) -> Unit) {
     if (picking) ColourSheet(chosen?.takeIf { it != 0 } ?: -1, { picking = false }) { pick(it); picking = false }
 }
 
+private val presets = listOf(0xFF000000, 0xFF1C1B1F, 0xFFFFFFFF, 0xFFF4EBD9, 0xFFD32F2F, 0xFF1565C0, 0xFF2E7D32, 0xFFF9A825)
+
 @Composable
 private fun ColourSheet(start: Int, close: () -> Unit, done: (Int) -> Unit) {
     val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(start, it) } }
@@ -129,11 +131,21 @@ private fun ColourSheet(start: Int, close: () -> Unit, done: (Int) -> Unit) {
     fun current() = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
     var hex by remember { mutableStateOf("%06X".format(current() and 0xFFFFFF)) }
     fun sync() { hex = "%06X".format(current() and 0xFFFFFF) }
-    ModalBottomSheet(onDismissRequest = close, sheetGesturesEnabled = false) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.forEach { preset ->
+                    Box(Modifier.size(40.dp).background(Color(preset), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).clickable {
+                        android.graphics.Color.colorToHSV(preset.toInt(), hsv)
+                        hue = hsv[0]; sat = hsv[1]; value = hsv[2]
+                        hex = "%06X".format(preset and 0xFFFFFF)
+                    })
+                }
+            }
             fun Modifier.field() = pointerInput(Unit) {
                 awaitEachGesture {
                     var change = awaitFirstDown()
+                    change.consume()
                     while (change.pressed) {
                         sat = (change.position.x / size.width).coerceIn(0f, 1f)
                         value = 1f - (change.position.y / size.height).coerceIn(0f, 1f)
@@ -164,7 +176,7 @@ private fun ColourSheet(start: Int, close: () -> Unit, done: (Int) -> Unit) {
                         hue = hsv[0]; sat = hsv[1]; value = hsv[2]
                     }
                 }, Modifier.weight(1f), label = { Text("Hex") }, singleLine = true)
-                Button({ done(current()) }) { Text("Use") }
+                Button({ done(if (hex.length == 6) (0xFF000000 or hex.toLong(16)).toInt() else current()) }) { Text("Use") }
             }
         }
     }

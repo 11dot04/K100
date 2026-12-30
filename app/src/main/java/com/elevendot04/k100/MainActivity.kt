@@ -16,6 +16,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
@@ -201,46 +209,65 @@ private fun Screen() {
             val back = MaterialTheme.colorScheme.background
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, back.copy(alpha = 0.9f), back))).padding(16.dp)) {
-                SharedTransitionLayout {
-                    AnimatedContent(query != null, label = "search") { searching ->
-                        val box = Modifier.sharedBounds(rememberSharedContentState("search"), this@AnimatedContent)
-                        if (searching) TextField(query.orEmpty(), { query = it }, box.fillMaxWidth(), singleLine = true,
-                            placeholder = { Text("Search glyphs") }, shape = CircleShape,
-                            trailingIcon = { IconButton({ query = null }) { Icon(painterResource(R.drawable.ic_close), "Close search") } })
-                        else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween), Alignment.CenterVertically) {
-                            ToggleButton(false, { query = "" }, box.height(56.dp), shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()) {
-                                Icon(painterResource(R.drawable.ic_search), "Search")
-                            }
-                            ToggleButton(false, { styling = true }, Modifier.height(56.dp), shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()) {
-                                Icon(painterResource(R.drawable.ic_palette), "Style")
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Button(shapes = ButtonDefaults.shapes(), enabled = !busy && total > 0 && apps.size == total, modifier = Modifier.height(56.dp), onClick = {
-                                busy = true
-                                val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
-                                val framing = frames.toMap()
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.Default) { Export.run(c, masks, style, framing) }
-                                    } catch (e: Exception) {
-                                        android.util.Log.e("K100", "export", e)
-                                        toast("Export failed: $e")
-                                    }
-                                    busy = false
-                                }
-                            }) {
-                                if (busy) LoadingIndicator(Modifier.size(32.dp), color = MaterialTheme.colorScheme.onPrimary)
-                                else Icon(painterResource(R.drawable.ic_ios_share), null)
-                                Spacer(Modifier.width(8.dp))
-                                Label(if (busy) "BUILDING" else "EXPORT")
-                            }
+                SearchBar(query, { query = it }, { styling = true }, busy, !busy && total > 0 && apps.size == total) {
+                    busy = true
+                    val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
+                    val framing = frames.toMap()
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.Default) { Export.run(c, masks, style, framing) }
+                        } catch (e: Exception) {
+                            android.util.Log.e("K100", "export", e)
+                            toast("Export failed: $e")
                         }
+                        busy = false
                     }
                 }
             }
         }
     }
     }
+    }
+}
+
+/** One container that springs from the search button into the bar, pushing its neighbours out. */
+@Composable
+private fun SearchBar(query: String?, change: (String?) -> Unit, style: () -> Unit, busy: Boolean, ready: Boolean, export: () -> Unit) {
+    val searching = query != null
+    val focus = remember { FocusRequester() }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)) {
+        val full = maxWidth
+        val width by animateDpAsState(if (searching) full else 64.dp, spring(dampingRatio = 0.75f, stiffness = 300f), label = "width")
+        val away by animateFloatAsState(if (searching) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 300f), label = "away")
+        // drawn first, so the growing container slides over them
+        Row(Modifier.fillMaxSize().graphicsLayer { translationX = away * size.width / 2; alpha = (1f - away).coerceIn(0f, 1f) },
+            verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(68.dp))
+            FilledTonalButton(style, Modifier.height(56.dp), enabled = !searching) { Icon(painterResource(R.drawable.ic_palette), "Style") }
+            Spacer(Modifier.weight(1f))
+            Button(export, Modifier.height(56.dp), enabled = ready && !searching) {
+                if (busy) LoadingIndicator(Modifier.size(32.dp))
+                else Icon(painterResource(R.drawable.ic_ios_share), null)
+                Spacer(Modifier.width(8.dp))
+                Label(if (busy) "BUILDING" else "EXPORT")
+            }
+        }
+        Surface(Modifier.width(width.coerceIn(64.dp, full)).fillMaxHeight().clip(CircleShape).clickable(enabled = !searching) { change("") },
+            shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Row(Modifier.padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_search), "Search")
+                if (searching) {
+                    Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        if (query.isNullOrEmpty()) Text("Search glyphs", maxLines = 1)
+                        BasicTextField(query.orEmpty(), { change(it) }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface))
+                    }
+                    IconButton({ change(null) }) { Icon(painterResource(R.drawable.ic_close), "Close search") }
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                }
+            }
+        }
     }
 }
 
