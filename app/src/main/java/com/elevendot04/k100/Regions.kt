@@ -4,6 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,7 +23,10 @@ import kotlin.math.abs
  * Splits art into areas bounded by sharp edges. Neighbours are compared with each other,
  * not with one reference colour, so a smooth gradient (glass icons) stays one area.
  */
-class Regions(private val art: Bitmap, tolerance: Int) {
+class Regions(private val art: Bitmap, setting: Int) {
+    // "extra detail" travels as +1000 on the saved tolerance, so earlier saved taps are read as before
+    private val tolerance = setting % 1000
+    private val speck = if (setting >= 1000) 12000 else 600
     private val w = art.width
     private val h = art.height
     private val px = IntArray(w * h).also { art.getPixels(it, 0, w, 0, 0, w, h) }
@@ -44,7 +51,7 @@ class Regions(private val art: Bitmap, tolerance: Int) {
                 around(i) { n -> if (!seen[n] && opaque(n) && near(px[i], px[n])) { seen[n] = true; queue[tail++] = n } }
             }
             // specks are mostly anti-aliasing; they are left unlabelled and absorbed below
-            if (tail < w * h / 600) continue
+            if (tail < w * h / speck) continue
             val id = seeds.size
             seeds += queue[tail / 2]
             for (k in 0 until tail) {
@@ -122,8 +129,12 @@ class Regions(private val art: Bitmap, tolerance: Int) {
 
 @Composable
 fun RegionPicker(art: Bitmap, start: Edits.Tapped?, preview: (Bitmap?) -> Unit, done: (Edits.Tapped) -> Unit) {
-    var slider by remember { mutableFloatStateOf((start?.tolerance ?: 24).toFloat()) }
-    var tolerance by remember { mutableIntStateOf(slider.toInt()) }
+    var slider by remember { mutableFloatStateOf(((start?.tolerance ?: 24) % 1000).toFloat()) }
+    var extra by remember { mutableStateOf((start?.tolerance ?: 0) >= 1000) }
+    var picked by remember { mutableIntStateOf(slider.toInt()) }
+    val tolerance = picked + if (extra) 1000 else 0
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
     val regions = remember(tolerance) { Regions(art, tolerance) }
     var kept by remember(regions) {
         mutableStateOf(start?.takeIf { it.tolerance == tolerance }?.points?.map { regions.at(it.first, it.second) }?.toSet() ?: regions.inner())
@@ -131,16 +142,27 @@ fun RegionPicker(art: Bitmap, start: Edits.Tapped?, preview: (Bitmap?) -> Unit, 
     LaunchedEffect(regions, kept) { preview(regions.mask(kept)) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Tap a part to keep or drop it")
-        Image(remember(regions, kept) { regions.preview(kept) }.asImageBitmap(), null,
-            Modifier.width(220.dp).aspectRatio(art.width.toFloat() / art.height).pointerInput(regions) {
-                detectTapGestures { p ->
-                    val id = regions.at(p.x / size.width, p.y / size.height)
-                    if (id >= 0) kept = if (id in kept) kept - id else kept + id
-                }
-            })
+        Text("Tap to keep or drop. Pinch to zoom.")
+        // gestures sit on the unscaled box; taps sit inside the layer, so they arrive in image coordinates
+        Box(Modifier.width(240.dp).aspectRatio(art.width.toFloat() / art.height).clipToBounds().pointerInput(Unit) {
+            detectTransformGestures { _, move, scale, _ ->
+                zoom = (zoom * scale).coerceIn(1f, 6f)
+                val limit = Offset(size.width * (zoom - 1) / 2, size.height * (zoom - 1) / 2)
+                pan = Offset((pan.x + move.x).coerceIn(-limit.x, limit.x), (pan.y + move.y).coerceIn(-limit.y, limit.y))
+            }
+        }) {
+            Image(remember(regions, kept) { regions.preview(kept) }.asImageBitmap(), null,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
+                    .pointerInput(regions) {
+                        detectTapGestures { p ->
+                            val id = regions.at(p.x / size.width, p.y / size.height)
+                            if (id >= 0) kept = if (id in kept) kept - id else kept + id
+                        }
+                    })
+        }
+        FilterChip(extra, { extra = !extra }, { Text("Extra detail") })
         Text("Fewer parts to more parts")
-        Slider(70f - slider, { slider = 70f - it }, valueRange = 0f..62f, onValueChangeFinished = { tolerance = slider.toInt() })
+        Slider(70f - slider, { slider = 70f - it }, valueRange = 0f..62f, onValueChangeFinished = { picked = slider.toInt() })
         }
         Button({ done(Edits.Tapped(tolerance, regions.points(kept))) }, enabled = kept.isNotEmpty()) { Text("Use these parts") }
     }

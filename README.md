@@ -33,6 +33,7 @@ System apps get the same treatment. They hide behind the **System** toggle, wher
 - Tested on realme UI's stock launcher. Other launchers with icon pack support should work, but nobody has checked.
 - Pack not showing up? Restart your phone. Yes, really.
 - New wallpaper colours may also need a restart.
+- Some OEMs (realme, for one) limit third-party icon packs to default settings, so folders and other launcher bits may not match your shape.
 - Installed new apps? Export again.
 - **Back up** your edits from the Style screen before uninstalling. If you do uninstall K100, uninstall the pack too: its signing key leaves with the app.
 

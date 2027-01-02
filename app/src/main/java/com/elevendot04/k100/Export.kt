@@ -30,12 +30,18 @@ object Export {
             val shape = shapeFor(style.shape, pkg)
             PackWriter.Icon(component.flattenToString(), glyph(mask, shape, style.background == 0, frames[pkg] ?: Edits.Frame()), shape)
         }
+        // the pack themes itself, listed first so the same art becomes its app icon
+        val k = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        c.getDrawable(R.drawable.ic_k)!!.apply { setBounds(0, 0, 432, 432) }.draw(Canvas(k))
+        val own = shapeFor(style.shape, PackWriter.PACKAGE)
+        val self = PackWriter.Icon("${PackWriter.PACKAGE}/android.app.Activity",
+            glyph(Extractor.trim(k) ?: k, own, style.background == 0, Edits.Frame()), own)
         val unsigned = File(c.cacheDir, "pack-unsigned.apk")
         val signed = File(c.cacheDir, "pack.apk")
         // a fixed colour is the same in both modes; dynamic points at the wallpaper palette
         fun paint(fixed: Int?, system: Int) =
             if (fixed != null) PackWriter.Paint(false, fixed) else PackWriter.Paint(true, system)
-        PackWriter.write(unsigned, icons, (System.currentTimeMillis() / 60000).toInt(), shapes.indices.map { plate(it) },
+        PackWriter.write(unsigned, listOf(self) + icons, (System.currentTimeMillis() / 60000).toInt(), shapes.indices.map { plate(it) },
             paint(style.background, android.R.color.system_accent1_100),
             paint(style.background, android.R.color.system_accent1_700),
             paint(style.foreground, android.R.color.system_accent1_900),

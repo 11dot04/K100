@@ -99,7 +99,7 @@ fun Cropper(icon: Bitmap, start: RectF?, done: (RectF) -> Unit) {
     val line = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(200.dp)) {
+        Box(Modifier.padding(vertical = 12.dp).size(180.dp)) {
             Image(icon.asImageBitmap(), null, Modifier.fillMaxSize())
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(line, Offset(x.start * size.width, y.start * size.height),
@@ -108,6 +108,7 @@ fun Cropper(icon: Bitmap, start: RectF?, done: (RectF) -> Unit) {
         }
         Text("Left and right")
         RangeSlider(x, { if (it.endInclusive - it.start >= 0.15f) x = it })
+        Spacer(Modifier.height(8.dp))
         Text("Top and bottom")
         RangeSlider(y, { if (it.endInclusive - it.start >= 0.15f) y = it })
         }

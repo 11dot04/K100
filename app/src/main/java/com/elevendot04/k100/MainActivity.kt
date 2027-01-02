@@ -223,10 +223,7 @@ private fun Screen() {
     } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("K100", fontFamily = title, style = MaterialTheme.typography.displayLarge)
-            Column(horizontalAlignment = Alignment.End) {
-                Label(if (apps.size < total) "${apps.size}/$total" else "${if (showSystem) total else launchers} GLYPHS")
-                ToggleButton(showSystem, { showSystem = it }) { Label("SYSTEM") }
-            }
+            Label(if (apps.size < total) "${apps.size}/$total" else "${if (showSystem) total else launchers} GLYPHS")
         }
         HorizontalDivider()
         val shown = apps.filter { (showSystem || !it.system) && it.label.contains(query.orEmpty(), ignoreCase = true) }
@@ -251,7 +248,7 @@ private fun Screen() {
             val back = MaterialTheme.colorScheme.background
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, back.copy(alpha = 0.9f), back))).padding(16.dp)) {
-                SearchBar(query, { query = it }, { styling = true }, busy, !busy && total > 0 && apps.size == total) {
+                SearchBar(query, { query = it }, { styling = true }, showSystem, { showSystem = it }, busy, !busy && total > 0 && apps.size == total) {
                     busy = true
                     val masks = apps.mapNotNull { a -> picked(a)?.let { a.pkg to it.mask } }
                     val framing = frames.toMap()
@@ -274,18 +271,24 @@ private fun Screen() {
 
 /** One container that springs from the search button into the bar, pushing its neighbours out. */
 @Composable
-private fun SearchBar(query: String?, change: (String?) -> Unit, style: () -> Unit, busy: Boolean, ready: Boolean, export: () -> Unit) {
+private fun SearchBar(query: String?, change: (String?) -> Unit, style: () -> Unit, system: Boolean, showSystem: (Boolean) -> Unit, busy: Boolean, ready: Boolean, export: () -> Unit) {
     val searching = query != null
     val focus = remember { FocusRequester() }
     BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)) {
         val full = maxWidth
-        val width by animateDpAsState(if (searching) full else 64.dp, spring(dampingRatio = 0.75f, stiffness = 300f), label = "width")
+        val width by animateDpAsState(if (searching) full else 60.dp, spring(dampingRatio = 0.75f, stiffness = 300f), label = "width")
         val away by animateFloatAsState(if (searching) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 300f), label = "away")
         // drawn first, so the growing container slides over them
         Row(Modifier.fillMaxSize().graphicsLayer { translationX = away * size.width / 2; alpha = (1f - away).coerceIn(0f, 1f) },
             verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(68.dp))
-            FilledTonalButton(style, Modifier.height(56.dp), enabled = !searching) { Icon(painterResource(R.drawable.ic_palette), "Style") }
+            Spacer(Modifier.width(64.dp))
+            FilledTonalButton(style, Modifier.size(60.dp, 56.dp), enabled = !searching, contentPadding = PaddingValues(0.dp)) {
+                Icon(painterResource(R.drawable.ic_contrast), "Style")
+            }
+            Spacer(Modifier.width(4.dp))
+            FilledIconToggleButton(system, showSystem, Modifier.size(60.dp, 56.dp), enabled = !searching) {
+                Icon(painterResource(R.drawable.ic_android), "System apps")
+            }
             Spacer(Modifier.weight(1f))
             Button(export, Modifier.height(56.dp), enabled = ready && !searching) {
                 if (busy) LoadingIndicator(Modifier.size(32.dp))
@@ -294,7 +297,7 @@ private fun SearchBar(query: String?, change: (String?) -> Unit, style: () -> Un
                 Label(if (busy) "BUILDING" else "EXPORT")
             }
         }
-        Surface(Modifier.width(width.coerceIn(64.dp, full)).fillMaxHeight().clip(CircleShape).clickable(enabled = !searching) { change("") },
+        Surface(Modifier.width(width.coerceIn(60.dp, full)).fillMaxHeight().clip(CircleShape).clickable(enabled = !searching) { change("") },
             shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Row(Modifier.padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_search), "Search")
@@ -329,12 +332,22 @@ private fun EditorScreen(a: App, shared: Modifier, style: Style, picked: String?
         Column(Modifier.weight(1f).fillMaxWidth().then(if (tool == 1 || tool == 2) Modifier else Modifier.verticalScroll(rememberScrollState())),
             verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             when (tool) {
-                0 -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    a.options.forEachIndexed { i, o ->
-                        Column(Modifier.clickable { pick(o.name) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Glyph(o.mask, style, a.pkg)
-                            Label(if (i == 0 && o.name !in listOf("Tapped", "Imported", "Hand-made")) "Auto" else o.name)
+                0 -> a.options.withIndex().chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { (i, o) ->
+                            Column(Modifier.weight(1f).clickable { pick(o.name) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                // the chosen one is already the big preview, so it springs into a tick
+                                AnimatedContent(o.name == chosen?.name, transitionSpec = {
+                                    (scaleIn(spring(dampingRatio = 0.55f, stiffness = 500f)) + fadeIn()) togetherWith (scaleOut() + fadeOut())
+                                }, label = "method") { on ->
+                                    if (on) Box(Modifier.size(72.dp).background(MaterialTheme.colorScheme.primary, CircleShape), Alignment.Center) {
+                                        Icon(painterResource(R.drawable.ic_check), "Selected", Modifier.size(36.dp), MaterialTheme.colorScheme.onPrimary)
+                                    } else Glyph(o.mask, style, a.pkg)
+                                }
+                                Label(if (i == 0 && o.name !in listOf("Tapped", "Imported", "Hand-made")) "Auto" else o.name)
+                            }
                         }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 1 -> Cropper(a.original, Edits.crop(c, a.pkg)) { r -> rebuild(false) { Edits.setCrop(c, a.pkg, r); Edits.clearTapped(c, a.pkg) } }
