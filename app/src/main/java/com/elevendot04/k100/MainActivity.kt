@@ -325,7 +325,7 @@ private fun EditorScreen(a: App, shared: Modifier, style: Style, picked: String?
             Box(Modifier.weight(1f)) { ScreenTitle(a.label, close) }
             Tool(R.drawable.ic_restart_alt, "Reset") { rebuild(true) { Edits.reset(c, a.pkg) } }
         }
-        Box(shared.padding(vertical = 12.dp)) { Glyph(draft ?: chosen?.mask, style, a.pkg, framing, if (tool == 0 || tool == 3) 200 else 136) }
+        Box(shared.padding(vertical = 12.dp)) { Glyph(draft ?: chosen?.mask, style, a.pkg, framing, if (tool == 0) 200 else 136) }
         Column(Modifier.weight(1f).fillMaxWidth().then(if (tool == 1 || tool == 2) Modifier else Modifier.verticalScroll(rememberScrollState())),
             verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             when (tool) {
@@ -341,7 +341,6 @@ private fun EditorScreen(a: App, shared: Modifier, style: Style, picked: String?
                 2 -> RegionPicker(a.art, Edits.tapped(c, a.pkg), { draft = it }) { t ->
                     rebuild(false) { Edits.setTapped(c, a.pkg, t) }
                 }
-                3 -> ImportButton { uri -> rebuild(false) { Edits.import(c, a.pkg, uri) } }
                 else -> {
                     Label("SIZE")
                     Slider(framing.size, { frame(framing.copy(size = it)) }, valueRange = 0.6f..2f)
@@ -352,12 +351,16 @@ private fun EditorScreen(a: App, shared: Modifier, style: Style, picked: String?
                 }
             }
         }
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            Row(Modifier.padding(8.dp), Arrangement.spacedBy(4.dp)) {
-                listOf(R.drawable.ic_auto_awesome to "Method", R.drawable.ic_crop to "Crop", R.drawable.ic_category to "Parts",
-                    R.drawable.ic_upload_file to "Import", R.drawable.ic_fit_screen to "Frame")
-                    .forEachIndexed { i, t -> Tool(t.first, t.second, tool == i) { tool = i } }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Row(Modifier.padding(8.dp), Arrangement.spacedBy(4.dp)) {
+                    // tool numbers are fixed, so 3 stays unused now that import has its own button
+                    listOf(Triple(0, R.drawable.ic_auto_awesome, "Method"), Triple(1, R.drawable.ic_crop, "Crop"),
+                        Triple(2, R.drawable.ic_category, "Parts"), Triple(4, R.drawable.ic_fit_screen, "Frame"))
+                        .forEach { (i, icon, name) -> Tool(icon, name, tool == i) { tool = i } }
+                }
             }
+            ImportButton { uri -> rebuild(false) { Edits.import(c, a.pkg, uri) } }
         }
     }
 }

@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.res.painterResource
 import com.caverock.androidsvg.SVG
 import java.io.File
 import kotlin.math.max
@@ -116,5 +118,7 @@ fun Cropper(icon: Bitmap, start: RectF?, done: (RectF) -> Unit) {
 @Composable
 fun ImportButton(picked: (Uri) -> Unit) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(picked) }
-    OutlinedButton({ open.launch(arrayOf("image/png", "image/svg+xml")) }) { Text("Import") }
+    FilledIconButton({ open.launch(arrayOf("image/png", "image/svg+xml")) }, Modifier.size(72.dp), shape = RoundedCornerShape(22.dp)) {
+        Icon(painterResource(R.drawable.ic_upload_file), "Import SVG or PNG")
+    }
 }
